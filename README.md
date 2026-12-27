@@ -86,6 +86,35 @@ phyOS-dwm (classic compiled dwm) packages: phyOS-dwm
 #### Running:
 Simply run startx from tty, or use a display manager. Desktop file is automatically made and installed.
 
+#### IPC socket and pdwm-msg
+pdwm listens on `$XDG_RUNTIME_DIR/pdwm.sock` (or `$PDWM_SOCKET` if set) and exports `PDWM_SOCKET` to
+the programs it starts. The socket is mode 0600 and only accepts connections from your own user. Each
+request is one JSON object per line; each answer is one line, `{"ok":true,...}` or
+`{"ok":false,"error":"..."}`. Tags are numbered from 1 (`"tag"`) or given as a bit mask (`"tags"`).
+
+| Request | Answer / effect |
+| --- | --- |
+| `{"cmd":"ping"}` | version |
+| `{"cmd":"list_clients"}` | `clients`: window, class, instance, title, tags, monitor, floating, focused, visible, hidden, fullscreen, sticky, urgent, pid |
+| `{"cmd":"list_monitors"}` | `monitors`: num, geometry, tags in view, selected, focused window, layout |
+| `{"cmd":"focus","window":N}` | shows the window's tag if needed, then focuses it |
+| `{"cmd":"view","tag":3}` | view a tag (`"monitor":M` optional) |
+| `{"cmd":"toggleview","tag":3}` | add or remove a tag from the view |
+| `{"cmd":"movetag","tag":2}` | move a window to a tag (`"window":N`, default the focused one) |
+| `{"cmd":"toggletag","tag":2}` | add or remove a tag on a window |
+| `{"cmd":"killclient"}` | asks the window to close (`"window":N`; `"force":true` kills a window that can't be asked) |
+| `{"cmd":"spawn","command":"st -e htop"}` | runs a command with `/bin/sh -c` |
+| `{"cmd":"subscribe"}` | keeps the connection open and sends `focus`, `manage`, `unmanage`, `title` and `view` events |
+
+```sh
+pdwm-msg list_clients | jq .
+pdwm-msg focus window=0x1c00003
+pdwm-msg view tag=3
+pdwm-msg subscribe
+pdwm-msg -j '{"cmd":"movetag","tag":5}'
+```
+`make test-ipc` runs the socket and parser tests without an X server.
+
 ### NOTE: <kbd>Caps Lock</kbd> == <kbd>Win</kbd>
 ### NOTE: <kbd>Caps Lock</kbd> is also equal to <kbd>ESC</kbd> in terminal (vim etc..)
 
