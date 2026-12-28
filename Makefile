@@ -7,6 +7,8 @@ include config.mk
 SRC = drw.c pdwm.c util.c
 OBJ = ${SRC:.c=.o}
 OBJ_PDWM = pdwmc/*
+# per-user config template that pdwmc copies to ~/.config/phyos/pdwm (pdwmc -g)
+CONF_FILES = appearance buttons keys rules colors.h dwm.h dwm-conf.c
 SRC_BLOCKS = dwmblocks.c
 OBJ_BLOCKS = ${SRC_BLOCKS:.c=.o}
 
@@ -61,6 +63,7 @@ install: all
 	cp -f libdwm-conf.so ${DESTDIR}${PREFIX}/lib
 	mkdir -p ${DESTDIR}${PREFIX}/lib/pkgconfig
 	cp -f dwm-conf.pc ${DESTDIR}${PREFIX}/lib/pkgconfig
+	for f in ${CONF_FILES}; do install -Dm644 pdwmc/$$f ${DESTDIR}/etc/xdg/pdwm/$$f; done
 
 install_pdwm:
 	mkdir -p ${DESTDIR}${PREFIX}/bin
@@ -72,6 +75,7 @@ install_pdwm:
 	cp -f libdwm-conf.so ${DESTDIR}${PREFIX}/lib
 	mkdir -p ${DESTDIR}${PREFIX}/lib/pkgconfig
 	cp -f dwm-conf.pc ${DESTDIR}${PREFIX}/lib/pkgconfig
+	for f in ${CONF_FILES}; do install -Dm644 pdwmc/$$f ${DESTDIR}/etc/xdg/pdwm/$$f; done
 
 uninstall:
 	rm -f ${DESTDIR}${PREFIX}/bin/pdwm \
