@@ -26,7 +26,7 @@ static const struct Key keys[] = {
     { Win,           XK_p,       spawn,      SHCMD("pass_menu") },
     { Win|Alt,   XK_p,       spawn,      SHCMD(MAKETERM(TERMINAL, " -e htop")) },
     { Alt,          XK_p,       spawn,      SHCMD(MAKETERM(TERMINAL, " -e s-tui")) },
-    { Win,           XK_a,       spawn,      SHCMD("rofi -show drun") },
+    { Win,           XK_a,       spawn,      SHCMD("ardai-popup") },
     { Win|Shift, XK_a,       spawn,          {.v = dmenucmd } },
     { Win,           XK_s,       togglesticky,   {0} },
     { Win|Shift, XK_s,       spawn,      SHCMD("pOS-maimpick ~/Pictures/") },

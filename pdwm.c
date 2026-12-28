@@ -121,6 +121,7 @@ static struct Rule defrules[] = {
 	{ NULL, "physettings", NULL, 0, 1, 0, 1, 1, 0, -1 },
 	{ NULL, "physet-run", NULL, 0, 1, 1, 1, 0, 0, -1 },
 	{ NULL, NULL, "Pdwm Gui", 0, 1, 1, 1, 0, 0, -1 },
+	{ NULL, "ardai-popup", NULL, 0, 1, 0, 1, 1, 0, -1 },
 };
 
 extern const Button *get_buttons();
