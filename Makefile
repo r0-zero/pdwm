@@ -4,7 +4,7 @@
 
 include config.mk
 
-SRC = drw.c pdwm.c util.c ipc.c
+SRC = drw.c pdwm.c util.c ipc.c place.c
 OBJ = ${SRC:.c=.o}
 OBJ_PDWM = pdwmc/*
 # per-user config template that pdwmc copies to ~/.config/phyos/pdwm (pdwmc -g)
@@ -12,7 +12,7 @@ CONF_FILES = appearance buttons keys rules colors.h dwm.h dwm-conf.c
 SRC_BLOCKS = dwmblocks.c
 OBJ_BLOCKS = ${SRC_BLOCKS:.c=.o}
 
-all: options pdwm pdwm-msg dwmblocks dwm-conf
+all: options pdwm pdwm-msg pdwm-layout dwmblocks dwm-conf
 
 options:
 	@echo dwm build options:
@@ -25,9 +25,11 @@ options:
 
 ${OBJ}: config.h config.mk
 
-pdwm.o: ipc.h ipccmd.c
+pdwm.o: ipc.h ipccmd.c place.h
 
 ipc.o: ipc.h
+
+place.o: place.h
 
 ${OBJ_BLOCKS}: dwmblocks.h
 
@@ -37,10 +39,23 @@ pdwm: dwm-conf ${OBJ}
 pdwm-msg: pdwm-msg.c ipc.c ipc.h
 	${CC} -std=gnu99 -pedantic -Wall -Os -D_DEFAULT_SOURCE -o $@ pdwm-msg.c ipc.c
 
-# IPC unit tests: need only libc, no X server
+pdwm-layout: pdwm-layout.c ipc.c ipc.h
+	${CC} -std=gnu99 -pedantic -Wall -Os -D_DEFAULT_SOURCE -o $@ pdwm-layout.c ipc.c
+
+# tests that need only libc, no X server
+test: test-ipc test-place test-layout
+
 test-ipc: tests/test_ipc.c ipc.c ipc.h
 	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/test_ipc tests/test_ipc.c ipc.c
 	./tests/test_ipc
+
+test-place: tests/test_place.c place.c place.h
+	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/test_place tests/test_place.c place.c
+	./tests/test_place
+
+test-layout: pdwm-layout tests/fake-pdwm.c ipc.c ipc.h
+	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/fake-pdwm tests/fake-pdwm.c ipc.c
+	sh tests/test_layout.sh ./pdwm-layout ./tests/fake-pdwm
 
 dwm-conf: ${OBJ_PDWM}
 	${CC} -c pdwmc/$@.c -fPIC
@@ -50,12 +65,12 @@ dwmblocks: ${OBJ_BLOCKS}
 	${CC} -o $@ ${OBJ_BLOCKS} ${LDFLAGS_BLOCKS}
 
 clean:
-	rm -f pdwm pdwm-msg tests/test_ipc dwmblocks ${OBJ} ${OBJ_BLOCKS} dwm-${VERSION}.tar.gz *.orig *.rej *.so
+	rm -f pdwm pdwm-msg pdwm-layout tests/test_ipc tests/test_place tests/fake-pdwm dwmblocks ${OBJ} ${OBJ_BLOCKS} dwm-${VERSION}.tar.gz *.orig *.rej *.so
 
 dist: clean
 	mkdir -p dwm-${VERSION}
 	cp -R LICENSE Makefile README config.mk\
-		dwm.1 drw.h util.h keys.h ipc.h ipccmd.c pdwm-msg.c ${SRC} transient.c \
+		dwm.1 drw.h util.h keys.h ipc.h place.h ipccmd.c pdwm-msg.c pdwm-layout.c ${SRC} transient.c \
 		dwm-${VERSION}
 	tar -cf dwm-${VERSION}.tar dwm-${VERSION}
 	gzip dwm-${VERSION}.tar
@@ -63,9 +78,10 @@ dist: clean
 
 install: all
 	mkdir -p ${DESTDIR}${PREFIX}/bin
-	cp -f pdwm pdwm-msg dwmblocks ${DESTDIR}${PREFIX}/bin
+	cp -f pdwm pdwm-msg pdwm-layout dwmblocks ${DESTDIR}${PREFIX}/bin
 	chmod 755 ${DESTDIR}${PREFIX}/bin/pdwm
 	chmod 755 ${DESTDIR}${PREFIX}/bin/pdwm-msg
+	chmod 755 ${DESTDIR}${PREFIX}/bin/pdwm-layout
 	chmod 755 ${DESTDIR}${PREFIX}/bin/dwmblocks
 	mkdir -p ${DESTDIR}${MANPREFIX}/man1
 	cp -f dwm.1 ${DESTDIR}${MANPREFIX}/man1/dwm.1
@@ -81,9 +97,10 @@ install: all
 
 install_pdwm:
 	mkdir -p ${DESTDIR}${PREFIX}/bin
-	cp -f pdwm pdwm-msg ${DESTDIR}${PREFIX}/bin
+	cp -f pdwm pdwm-msg pdwm-layout ${DESTDIR}${PREFIX}/bin
 	chmod 755 ${DESTDIR}${PREFIX}/bin/pdwm
 	chmod 755 ${DESTDIR}${PREFIX}/bin/pdwm-msg
+	chmod 755 ${DESTDIR}${PREFIX}/bin/pdwm-layout
 	mkdir -p $(DESTDIR)${PREFIX}/share/xsessions
 	cp -f patches/pdwm.desktop ${DESTDIR}${PREFIX}/share/xsessions/pdwm.desktop
 	mkdir -p ${DESTDIR}${PREFIX}/lib
@@ -95,6 +112,7 @@ install_pdwm:
 uninstall:
 	rm -f ${DESTDIR}${PREFIX}/bin/pdwm \
 		${DESTDIR}${PREFIX}/bin/pdwm-msg \
+		${DESTDIR}${PREFIX}/bin/pdwm-layout \
 		${DESTDIR}${PREFIX}/bin/dwmblocks \
 		${DESTDIR}${MANPREFIX}/man1/dwm.1
 	rm -rf ${DESTDIR}${PREFIX}/share/phyos/dwm
@@ -102,4 +120,4 @@ uninstall:
 	rm -f ${DESTDIR}${PREFIX}/lib/libdwm-conf.so \
 		${DESTDIR}${PREFIX}/lib/pkgconfig/dwm-conf.pc
 
-.PHONY: all dwm-conf options clean test-ipc dist install install_pdwm uninstall
+.PHONY: all dwm-conf options clean test test-ipc test-place test-layout dist install install_pdwm uninstall

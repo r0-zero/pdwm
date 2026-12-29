@@ -100,10 +100,13 @@ request is one JSON object per line; each answer is one line, `{"ok":true,...}` 
 | `{"cmd":"focus","window":N}` | shows the window's tag if needed, then focuses it |
 | `{"cmd":"view","tag":3}` | view a tag (`"monitor":M` optional) |
 | `{"cmd":"toggleview","tag":3}` | add or remove a tag from the view |
-| `{"cmd":"movetag","tag":2}` | move a window to a tag (`"window":N`, default the focused one) |
+| `{"cmd":"movetag","tag":2}` | move a window to a tag (`"window":N`, default the focused one; `"monitor":M` sends it to that monitor first) |
 | `{"cmd":"toggletag","tag":2}` | add or remove a tag on a window |
 | `{"cmd":"killclient"}` | asks the window to close (`"window":N`; `"force":true` kills a window that can't be asked) |
 | `{"cmd":"spawn","command":"st -e htop"}` | runs a command with `/bin/sh -c` |
+| `{"cmd":"place","class":"firefox","tag":2}` | the next new window that matches opens on tag 2 (`"instance"`, `"title"` (substring), `"monitor"`, `"floating"`, `"timeout"` seconds, default 60). Class and instance match exactly. Answers `id` |
+| `{"cmd":"unplace","id":N}` | drops a waiting placement (no `id`: all of them) |
+| `{"cmd":"list_places"}` | `places` still waiting |
 | `{"cmd":"subscribe"}` | keeps the connection open and sends `focus`, `manage`, `unmanage`, `title` and `view` events |
 
 ```sh
@@ -113,7 +116,44 @@ pdwm-msg view tag=3
 pdwm-msg subscribe
 pdwm-msg -j '{"cmd":"movetag","tag":5}'
 ```
-`make test-ipc` runs the socket and parser tests without an X server.
+`make test` runs the socket, parser, placement and pdwm-layout tests without an X server.
+
+#### Workspace profiles: pdwm-layout
+`pdwm-layout` saves which program is open on which tag and brings it back: windows that are already
+open move to their tags, and missing programs start straight on their tag (through `place`, so they
+don't open on the current tag first).
+
+```sh
+pdwm-layout save work          # ~/.config/phyos/pdwm/layouts/work.layout
+pdwm-layout restore work       # -n shows what it would do, --no-start only moves open windows
+pdwm-layout list               # * marks the login profile
+pdwm-layout show work
+pdwm-layout delete work
+pdwm-layout autostart work     # pdwm restores "work" when it starts (off: none)
+```
+
+A profile is plain text that you can edit. Tags are numbers from 1 (`tags = 2,3` for two tags);
+`title =` (a substring of the title the window has when it opens) tells two windows of one class
+apart. The command comes from the window's process when you
+save; a program with several windows (a browser) is started once and opens the rest itself. A window
+whose process is unknown gets an empty command and is only moved when it is open.
+
+```ini
+[view]
+monitor = 0
+tags = 1
+
+[window]
+class = firefox
+instance = Navigator
+tags = 2
+monitor = 0
+floating = false
+command = firefox
+```
+
+The login profile is `autostart = <name>` in `~/.config/phyos/pdwm/layouts.conf`. pdwm runs
+`pdwm-layout login` once when it starts, not when it restarts itself.
 
 ### NOTE: <kbd>Caps Lock</kbd> == <kbd>Win</kbd>
 ### NOTE: <kbd>Caps Lock</kbd> is also equal to <kbd>ESC</kbd> in terminal (vim etc..)

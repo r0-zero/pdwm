@@ -13,3 +13,6 @@ pdwmc/*.so
 .cache/**
 pdwm-msg
 tests/test_ipc
+pdwm-layout
+tests/test_place
+tests/fake-pdwm

@@ -10,10 +10,16 @@
  *   {"cmd":"focus","window":N}
  *   {"cmd":"view","tag":T} or {"cmd":"view","tags":MASK}   optional "monitor":M
  *   {"cmd":"toggleview","tag":T}                             optional "monitor":M
- *   {"cmd":"movetag","tag":T}       optional "window":N, default: focused window
+ *   {"cmd":"movetag","tag":T}       optional "window":N (default: focused window),
+ *                                   "monitor":M (send the window there first)
  *   {"cmd":"toggletag","tag":T}     optional "window":N
  *   {"cmd":"killclient"}            optional "window":N, "force":true
  *   {"cmd":"spawn","command":"st -e htop"}
+ *   {"cmd":"place","class":"firefox","tag":T}   optional "instance", "title",
+ *        "monitor":M, "floating":bool, "timeout":seconds (default 60, max 600)
+ *        The next new window that matches opens on tag T (see place.h).
+ *   {"cmd":"unplace","id":N}        or no "id" to drop every waiting placement
+ *   {"cmd":"list_places"}
  *   {"cmd":"subscribe"}
  * Tags are numbered from 1 ("tag") or given as a bit mask ("tags", bit 0 is
  * tag 1). Window ids are X window ids as decimal numbers.
@@ -23,6 +29,7 @@
 #include <sys/un.h>
 
 #include "ipc.h"
+#include "place.h"
 
 static void ipc_client(IpcBuf *b, Client *c)
 {
@@ -191,12 +198,17 @@ static void ipc_cmd_tag(const IpcMsg *msg, IpcBuf *out, int toggle)
 	unsigned int mask, newtags;
 	Client *c;
 
+	Monitor *m = NULL;
+	double v;
+
 	if (!(c = ipc_target(msg, out)) || !(mask = ipc_mask(msg, out))) return;
+	if (!toggle && ipc_getnum(msg, "monitor", &v) && !(m = ipc_monitor(msg, out))) return;
 	newtags = toggle ? c->tags ^ mask : mask;
 	if (!newtags) {
 		ipc_buf_error(out, "a window needs at least one tag");
 		return;
 	}
+	if (m && m != c->mon) sendmon(c, m);
 	c->tags = newtags;
 	setclienttagprop(c);
 	focus(NULL);
@@ -245,6 +257,66 @@ static void ipc_cmd_spawn(const IpcMsg *msg, IpcBuf *out)
 	ipc_ok(out);
 }
 
+static void ipc_cmd_place(const IpcMsg *msg, IpcBuf *out)
+{
+	const char *err = NULL;
+	unsigned int mask, id;
+	int monitor = -1, floating = -1;
+	double v, ttl = 0;
+	const IpcField *f;
+
+	if (!(mask = ipc_mask(msg, out))) return;
+	if (ipc_getnum(msg, "monitor", &v)) {
+		if (!ipc_monitor(msg, out)) return;
+		monitor = (int)v;
+	}
+	if ((f = ipc_get(msg, "floating")) && f->type == IpcBool) floating = (int)f->num;
+	if (ipc_getnum(msg, "timeout", &v)) ttl = v;
+	id = place_add(ipc_getstr(msg, "class"), ipc_getstr(msg, "instance"),
+		       ipc_getstr(msg, "title"), mask, monitor, floating, ttl, place_now(), &err);
+	if (!id) {
+		ipc_buf_error(out, err);
+		return;
+	}
+	ipc_buf_printf(out, "{\"ok\":true,\"id\":%u}", id);
+}
+
+static void ipc_cmd_unplace(const IpcMsg *msg, IpcBuf *out)
+{
+	double v;
+	unsigned int id = 0;
+
+	if (ipc_getnum(msg, "id", &v)) {
+		if (v < 1 || v > 0xffffffffu) {
+			ipc_buf_error(out, "bad \"id\"");
+			return;
+		}
+		id = (unsigned int)v;
+	}
+	ipc_buf_printf(out, "{\"ok\":true,\"removed\":%d}", place_remove(id));
+}
+
+static void ipc_cmd_list_places(IpcBuf *out)
+{
+	const Place *p;
+	double now = place_now();
+	int i, n = place_list(now, &p);
+
+	ipc_buf_raw(out, "{\"ok\":true,\"places\":[");
+	for (i = 0; i < n; i++) {
+		ipc_buf_printf(out, "%s{\"id\":%u,\"class\":", i ? "," : "", p[i].id);
+		ipc_buf_str(out, p[i].class);
+		ipc_buf_raw(out, ",\"instance\":");
+		ipc_buf_str(out, p[i].instance);
+		ipc_buf_raw(out, ",\"title\":");
+		ipc_buf_str(out, p[i].title);
+		ipc_buf_printf(out, ",\"tags\":%u,\"monitor\":%d,\"floating\":%d,\"expires_in\":%d}",
+			       p[i].tags, p[i].monitor, p[i].floating,
+			       (int)(p[i].expires - now + 0.5));
+	}
+	ipc_buf_raw(out, "]}");
+}
+
 static void ipc_handle(int conn, const IpcMsg *msg, IpcBuf *out)
 {
 	const char *cmd = ipc_getstr(msg, "cmd");
@@ -269,6 +341,12 @@ static void ipc_handle(int conn, const IpcMsg *msg, IpcBuf *out)
 		ipc_cmd_killclient(msg, out);
 	else if (!strcmp(cmd, "spawn"))
 		ipc_cmd_spawn(msg, out);
+	else if (!strcmp(cmd, "place"))
+		ipc_cmd_place(msg, out);
+	else if (!strcmp(cmd, "unplace"))
+		ipc_cmd_unplace(msg, out);
+	else if (!strcmp(cmd, "list_places"))
+		ipc_cmd_list_places(out);
 	else if (!strcmp(cmd, "subscribe")) {
 		ipc_subscribe(conn);
 		ipc_ok(out);
