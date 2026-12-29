@@ -11,3 +11,5 @@ pdwmc/*.so
 /lcov.info
 **/compile_commands.json
 .cache/**
+pdwm-msg
+tests/test_ipc

@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -308,6 +309,7 @@ static Client *wintosystrayicon(Window w);
 
 static Monitor *mons, *selmon;
 #include "vanitygaps.c" /* Needs selmon variable */
+#include "ipccmd.c" /* Needs mons and selmon */
 
 static const Key defkeys[] = { STACKKEYS(Mod4Mask, focus) STACKKEYS(
 	Mod4Mask | ShiftMask, push) TAGKEYS(XK_1, 0) TAGKEYS(XK_2, 1) TAGKEYS(XK_3, 2)
@@ -713,6 +715,7 @@ void cleanup(void)
 	XSync(dpy, False);
 	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
 	XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
+	ipc_cleanup();
 }
 
 void cleanupmon(Monitor *mon)
@@ -1279,6 +1282,7 @@ void focus(Client *c)
 	}
 	selmon->sel = c;
 	drawbars();
+	ipc_ev_focus(c);
 }
 
 /* there are some broken focus acquiring clients needing extra handling */
@@ -1650,6 +1654,7 @@ void manage(Window w, XWindowAttributes *wa)
 	if (c->isfloating) XRaiseWindow(dpy, c->win);
 	attach(c);
 	attachstack(c);
+	ipc_ev_client("manage", c);
 	XChangeProperty(dpy, root, netatom[NetClientList], XA_WINDOW, 32, PropModeAppend,
 			(unsigned char *)&(c->win), 1);
 	XMoveResizeWindow(dpy, c->win, c->x + 2 * sw, c->y, c->w,
@@ -1946,6 +1951,7 @@ void propertynotify(XEvent *e)
 			updateicon(c);
 			updatetitle(c);
 			if (c == c->mon->sel) drawbar(c->mon);
+			ipc_ev_client("title", c);
 		}
 		if (ev->atom == netatom[NetWMWindowType]) updatewindowtype(c);
 	}
@@ -2101,10 +2107,29 @@ void restack(Monitor *m)
 void run(void)
 {
 	XEvent ev;
-	/* main event loop */
+	struct pollfd fds[1 + IPC_MAXCONN + 1];
+	int n;
+
+	/* main event loop: X events and IPC requests */
 	XSync(dpy, False);
-	while (running && !XNextEvent(dpy, &ev))
-		if (handler[ev.type]) handler[ev.type](&ev); /* call handler */
+	fds[0].fd = ConnectionNumber(dpy);
+	fds[0].events = POLLIN;
+	while (running) {
+		/* XPending also reads what the server already sent */
+		while (running && XPending(dpy)) {
+			XNextEvent(dpy, &ev);
+			if (handler[ev.type]) handler[ev.type](&ev); /* call handler */
+		}
+		if (!running) break;
+		n = ipc_fill(fds + 1, LENGTH(fds) - 1);
+		if (poll(fds, n + 1, -1) < 0) {
+			if (errno == EINTR) continue; /* SIGHUP, SIGTERM, SIGCHLD */
+			die("pdwm: poll:");
+		}
+		if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
+			die("pdwm: lost the X connection");
+		ipc_dispatch(fds + 1, n);
+	}
 }
 
 void scan(void)
@@ -2384,6 +2409,7 @@ void setup(void)
 	XSelectInput(dpy, root, wa.event_mask);
 	grabkeys();
 	focus(NULL);
+	ipc_setup();
 }
 
 void seturgent(Client *c, int urg)
@@ -2604,6 +2630,7 @@ void toggleview(const Arg *arg)
 
 		focus(NULL);
 		arrange(selmon);
+		ipc_ev_view(selmon);
 	}
 }
 
@@ -2631,6 +2658,7 @@ void unmanage(Client *c, int destroyed)
 	Monitor *m = c->mon;
 	XWindowChanges wc;
 
+	ipc_ev_unmanage(c);
 	if (c->swallowing) {
 		unswallow(c);
 		freeicon(c);
@@ -3015,6 +3043,7 @@ void view(const Arg *arg)
 
 	focus(NULL);
 	arrange(selmon);
+	ipc_ev_view(selmon);
 }
 
 pid_t winpid(Window w)
@@ -3370,7 +3399,10 @@ int main(int argc, char *argv[])
 	scan();
 	autostart();
 	run();
-	if (restart) execvp(argv[0], argv);
+	if (restart) {
+		ipc_cleanup(); /* the new pdwm creates the socket again */
+		execvp(argv[0], argv);
+	}
 	cleanup();
 	XCloseDisplay(dpy);
 	return EXIT_SUCCESS;
