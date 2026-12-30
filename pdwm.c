@@ -352,6 +352,10 @@ static void (*handler[])(XEvent *) = { [ButtonPress] = buttonpress,
 void autostart(void)
 {
 	system("killall -q dwmblocks; dwmblocks &");
+	/* restore the login layout profile (pdwm-layout autostart <name>), but not
+	 * when pdwm only restarted itself: the windows are already in place */
+	if (!getenv("PDWM_RESTARTED"))
+		system("pdwm-layout login >/dev/null 2>&1 &");
 }
 
 void applyrules(Client *c)
@@ -361,6 +365,8 @@ void applyrules(Client *c)
 	const Rule *r;
 	Monitor *m;
 	XClassHint ch = { NULL, NULL };
+	Place pl;
+	int placed;
 
 	/* rule matching */
 	c->iscentered = c->iscentered ? 1 : 0;
@@ -398,6 +404,9 @@ void applyrules(Client *c)
 			if (m) c->mon = m;
 		}
 	}
+	/* a one-shot placement (IPC "place", used by pdwm-layout) wins over rules
+	 * and _NET_WM_DESKTOP */
+	placed = place_take(ch.res_class, ch.res_name, c->name, place_now(), &pl);
 	if (ch.res_class) XFree(ch.res_class);
 	if (ch.res_name) XFree(ch.res_name);
 
@@ -422,6 +431,15 @@ void applyrules(Client *c)
 			}
 		}
 		if (n > 0) XFree(data);
+	}
+	if (placed) {
+		c->tags = pl.tags & TAGMASK;
+		if (pl.monitor >= 0) {
+			for (m = mons; m && m->num != pl.monitor; m = m->next)
+				;
+			if (m) c->mon = m;
+		}
+		if (pl.floating >= 0) c->isfloating = pl.floating;
 	}
 	c->tags = c->tags & TAGMASK ? c->tags & TAGMASK :
 				      (c->mon->tagset[c->mon->seltags] & ~SPTAGMASK);
@@ -3401,6 +3419,7 @@ int main(int argc, char *argv[])
 	run();
 	if (restart) {
 		ipc_cleanup(); /* the new pdwm creates the socket again */
+		setenv("PDWM_RESTARTED", "1", 1); /* autostart skips the login layout */
 		execvp(argv[0], argv);
 	}
 	cleanup();
