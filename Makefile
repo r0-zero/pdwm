@@ -4,7 +4,7 @@
 
 include config.mk
 
-SRC = drw.c pdwm.c util.c ipc.c place.c
+SRC = drw.c pdwm.c util.c ipc.c place.c libpath.c
 OBJ = ${SRC:.c=.o}
 OBJ_PDWM = pdwmc/*
 # per-user config template that pdwmc copies to ~/.config/phyos/pdwm (pdwmc -g)
@@ -31,6 +31,10 @@ ipc.o: ipc.h
 
 place.o: place.h
 
+libpath.o: libpath.h
+
+pdwm.o: libpath.h
+
 ${OBJ_BLOCKS}: dwmblocks.h
 
 pdwm: dwm-conf ${OBJ}
@@ -52,6 +56,18 @@ test-ipc: tests/test_ipc.c ipc.c ipc.h
 test-place: tests/test_place.c place.c place.h
 	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/test_place tests/test_place.c place.c
 	./tests/test_place
+
+# the user's config library goes on pdwm's own library path only (libpath.h)
+test: test-libpath
+clean: clean-libpath
+.PHONY: test-libpath clean-libpath
+
+test-libpath: tests/test_libpath.c libpath.c libpath.h
+	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/test_libpath tests/test_libpath.c libpath.c
+	./tests/test_libpath
+
+clean-libpath:
+	rm -f tests/test_libpath
 
 test-layout: pdwm-layout tests/fake-pdwm.c ipc.c ipc.h
 	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/fake-pdwm tests/fake-pdwm.c ipc.c

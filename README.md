@@ -26,9 +26,10 @@ Note that from now on, mostly pdwm will get updated. However, the older fork, ph
 The tool to configure dwm is a python program, which is called ``` pdwmc ```. It is the main control center of pdwm.
 Link: https://github.com/FT-Labs/pdwmc
 #### pdwm Usage
-**IMPORTANT**: Please extend your "LD_LIBRARY_PATH" to this location:
-E.G: ``` export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$HOME/.config/phyos/pdwm" ```
-You must do this, because fallback library will be in /usr/lib. Your local configurations (.so) file will be stored here, and you must extend it to this place for linux ld linker to be able to see it.
+Your local configuration (`libdwm-conf.so`) lives in `~/.config/phyos/pdwm`; the fallback library is in /usr/lib.
+You don't need to put that folder on `LD_LIBRARY_PATH` any more: pdwm starts with the system library, re-executes
+itself with your folder first on the library path, and takes the folder off again before it starts any program,
+so no other program can load a `.so` from there (see `libpath.h`).
 As said before pdwm is a simple python program. It both has support for changing/printing any configuration options from terminal, or via QT app. Now lets get on with options.
 ```
 usage: pdwmc [-h] [-w] [-b] [-g] [-s {appearance,buttons,keys,rules}]
