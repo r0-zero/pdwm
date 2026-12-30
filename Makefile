@@ -25,7 +25,7 @@ options:
 
 ${OBJ}: config.h config.mk
 
-pdwm.o: ipc.h ipccmd.c place.h
+pdwm.o: ipc.h ipccmd.c place.h dock.c
 
 ipc.o: ipc.h
 
@@ -70,7 +70,7 @@ clean:
 dist: clean
 	mkdir -p dwm-${VERSION}
 	cp -R LICENSE Makefile README config.mk\
-		dwm.1 drw.h util.h keys.h ipc.h place.h ipccmd.c pdwm-msg.c pdwm-layout.c ${SRC} transient.c \
+		dwm.1 drw.h util.h keys.h ipc.h place.h ipccmd.c dock.c pdwm-msg.c pdwm-layout.c ${SRC} transient.c \
 		dwm-${VERSION}
 	tar -cf dwm-${VERSION}.tar dwm-${VERSION}
 	gzip dwm-${VERSION}.tar

@@ -96,7 +96,7 @@ request is one JSON object per line; each answer is one line, `{"ok":true,...}` 
 | --- | --- |
 | `{"cmd":"ping"}` | version |
 | `{"cmd":"list_clients"}` | `clients`: window, class, instance, title, tags, monitor, floating, focused, visible, hidden, fullscreen, sticky, urgent, pid |
-| `{"cmd":"list_monitors"}` | `monitors`: num, geometry, tags in view, selected, focused window, layout |
+| `{"cmd":"list_monitors"}` | `monitors`: num, geometry, tags in view, occupied and urgent tags, selected, showbar, focused window, layout; also `tagnames` and `layouts` |
 | `{"cmd":"focus","window":N}` | shows the window's tag if needed, then focuses it |
 | `{"cmd":"view","tag":3}` | view a tag (`"monitor":M` optional) |
 | `{"cmd":"toggleview","tag":3}` | add or remove a tag from the view |
@@ -107,7 +107,12 @@ request is one JSON object per line; each answer is one line, `{"ok":true,...}` 
 | `{"cmd":"place","class":"firefox","tag":2}` | the next new window that matches opens on tag 2 (`"instance"`, `"title"` (substring), `"monitor"`, `"floating"`, `"timeout"` seconds, default 60). Class and instance match exactly. Answers `id` |
 | `{"cmd":"unplace","id":N}` | drops a waiting placement (no `id`: all of them) |
 | `{"cmd":"list_places"}` | `places` still waiting |
-| `{"cmd":"subscribe"}` | keeps the connection open and sends `focus`, `manage`, `unmanage`, `title` and `view` events |
+| `{"cmd":"setlayout","layout":2}` | picks a layout by its index in `layouts` (`"monitor":M` optional) |
+| `{"cmd":"cyclelayout","step":1}` | next (or `-1` previous) layout |
+| `{"cmd":"shiftview","step":1}` | view the next (or `-1` previous) tag that has windows |
+| `{"cmd":"togglebar"}` | shows or hides the bar (an external bar too) |
+| `{"cmd":"layoutmenu"}` | opens the layout menu |
+| `{"cmd":"subscribe"}` | keeps the connection open and sends `focus`, `manage`, `unmanage`, `title`, `view` and `monitor` events. `monitor` carries a `list_monitors` entry whenever tags, occupied/urgent tags, layout, showbar, focused window or the selected monitor change |
 
 ```sh
 pdwm-msg list_clients | jq .
@@ -117,6 +122,19 @@ pdwm-msg subscribe
 pdwm-msg -j '{"cmd":"movetag","tag":5}'
 ```
 `make test` runs the socket, parser, placement and pdwm-layout tests without an X server.
+
+#### External bars: pdwmbar
+pdwm handles dock windows (`_NET_WM_WINDOW_TYPE_DOCK`): it does not tile them, keeps them above,
+and reserves the top space their `_NET_WM_STRUT_PARTIAL` (or `_NET_WM_STRUT`) asks for on each
+monitor they cover. While a monitor has a dock, pdwm hides its built-in bar there. If the dock goes
+away (the bar crashed or was closed), the built-in bar comes back. `togglebar` moves the docks of
+that monitor out of sight and gives their space to the windows. Only top bars reserve space.
+
+[pdwmbar](https://github.com/r0-zero/pdwmbar) is the GTK4 bar made for this. When `pdwmbar` is in
+`$PATH`, pdwm starts it instead of `dwmblocks` and sets `STATUSBAR=pdwmbar`, so scripts that run
+`pkill -RTMIN+N "${STATUSBAR:-dwmblocks}"` refresh pdwmbar's blocks. The volume keys in the
+default `keys` file do the same; if you have your own `~/.config/phyos/pdwm/keys`, change
+`kill -44 $(pidof dwmblocks)` there to `pkill -RTMIN+10 -x "${STATUSBAR:-dwmblocks}"`.
 
 #### Workspace profiles: pdwm-layout
 `pdwm-layout` saves which program is open on which tag and brings it back: windows that are already
