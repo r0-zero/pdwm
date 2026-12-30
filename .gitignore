@@ -16,3 +16,4 @@ tests/test_ipc
 pdwm-layout
 tests/test_place
 tests/fake-pdwm
+tests/dwmblocks-san

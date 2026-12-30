@@ -57,6 +57,19 @@ test-layout: pdwm-layout tests/fake-pdwm.c ipc.c ipc.h
 	${CC} -std=gnu99 -pedantic -Wall -g -D_DEFAULT_SOURCE -o tests/fake-pdwm tests/fake-pdwm.c ipc.c
 	sh tests/test_layout.sh ./pdwm-layout ./tests/fake-pdwm
 
+# dwmblocks in stdout mode, built with the sanitizers
+test: test-blocks
+clean: clean-blocks
+.PHONY: test-blocks clean-blocks
+
+clean-blocks:
+	rm -f tests/dwmblocks-san
+
+test-blocks: dwmblocks.c dwmblocks.h tests/test_dwmblocks.sh
+	${CC} ${PDWM_CFLAGS} -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-o tests/dwmblocks-san dwmblocks.c ${LIBS_BLOCKS}
+	ASAN_OPTIONS=detect_leaks=0 sh tests/test_dwmblocks.sh ./tests/dwmblocks-san
+
 dwm-conf: ${OBJ_PDWM}
 	${CC} ${CPPFLAGS} ${CFLAGS} -fPIC -c pdwmc/$@.c
 	${CC} ${CFLAGS} -shared $@.o -o libdwm-conf.so ${LDFLAGS}

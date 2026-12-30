@@ -1437,11 +1437,20 @@ unsigned int getsystraywidth()
 #ifndef __OpenBSD__
 int getdwmblockspid()
 {
-	char buf[16];
+	char buf[16] = "";
 	FILE *fp = popen("pidof -s dwmblocks", "r");
-	fgets(buf, sizeof(buf), fp);
-	pid_t pid = strtoul(buf, NULL, 10);
-	pclose(fp);
+	pid_t pid = 0;
+
+	/* no dwmblocks running: buf stays empty and nothing is signalled (an unread buf used
+	 * to give a random pid, and SIGUSR1 ends most processes) */
+	if (fp) {
+		if (fgets(buf, sizeof(buf), fp)) {
+			char *end;
+			long v = strtol(buf, &end, 10);
+			if (end != buf && v > 1) pid = (pid_t)v;
+		}
+		pclose(fp);
+	}
 	dwmblockspid = pid;
 	return pid != 0 ? 0 : -1;
 }
