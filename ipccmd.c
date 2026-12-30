@@ -24,7 +24,17 @@
  * Tags are numbered from 1 ("tag") or given as a bit mask ("tags", bit 0 is
  * tag 1). Window ids are X window ids as decimal numbers.
  *
- * Events sent to subscribers: focus, manage, unmanage, title, view.
+ *   {"cmd":"setlayout","layout":N}  optional "monitor":M (N indexes "layouts"
+ *                                   in list_monitors, from 0)
+ *   {"cmd":"cyclelayout","step":1}  or -1; optional "monitor":M
+ *   {"cmd":"shiftview","step":1}    or -1; optional "monitor":M
+ *   {"cmd":"togglebar"}             optional "monitor":M
+ *   {"cmd":"layoutmenu"}
+ *
+ * Events sent to subscribers: focus, manage, unmanage, title, view, monitor.
+ * "monitor" carries the same object as list_monitors' entries whenever the
+ * selected tags, occupied or urgent tags, layout, showbar, focused window or
+ * selected monitor change; external bars (pdwmbar) draw from it.
  */
 #include <sys/un.h>
 
@@ -131,20 +141,54 @@ static void ipc_cmd_list_clients(IpcBuf *out)
 	ipc_buf_raw(out, "]}");
 }
 
+/* tags in use and tags with an urgent window, as drawbar sees them */
+static void ipc_montags(const Monitor *m, unsigned int *occ, unsigned int *urg)
+{
+	Client *c;
+
+	*occ = *urg = 0;
+	for (c = m->clients; c; c = c->next) {
+		*occ |= c->tags == 255 ? 0 : c->tags;
+		if (c->isurgent) *urg |= c->tags;
+	}
+}
+
+/* one monitor as a JSON object, shared by list_monitors and the monitor event */
+static void ipc_monobj(IpcBuf *b, const Monitor *m)
+{
+	unsigned int occ, urg;
+
+	ipc_montags(m, &occ, &urg);
+	ipc_buf_printf(b,
+		       "{\"num\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"tags\":%u,"
+		       "\"occupied\":%u,\"urgent\":%u,\"selected\":%s,\"showbar\":%s,"
+		       "\"focused\":%lu,\"layout\":",
+		       m->num, m->mx, m->my, m->mw, m->mh, m->tagset[m->seltags], occ, urg,
+		       m == selmon ? "true" : "false", m->showbar ? "true" : "false",
+		       m->sel ? (unsigned long)m->sel->win : 0UL);
+	ipc_buf_str(b, m->ltsymbol);
+	ipc_buf_raw(b, "}");
+}
+
 static void ipc_cmd_list_monitors(IpcBuf *out)
 {
 	Monitor *m;
+	unsigned int i;
 
-	ipc_buf_printf(out, "{\"ok\":true,\"ntags\":%d,\"monitors\":[", (int)LENGTH(tags));
+	ipc_buf_printf(out, "{\"ok\":true,\"ntags\":%d,\"tagnames\":[", (int)LENGTH(tags));
+	for (i = 0; i < LENGTH(tags) - 1; i++) {
+		if (i) ipc_buf_raw(out, ",");
+		ipc_buf_str(out, tags[i]);
+	}
+	ipc_buf_raw(out, "],\"layouts\":[");
+	for (i = 0; i < LENGTH(layouts) && layouts[i].symbol; i++) {
+		if (i) ipc_buf_raw(out, ",");
+		ipc_buf_str(out, layouts[i].symbol);
+	}
+	ipc_buf_raw(out, "],\"monitors\":[");
 	for (m = mons; m; m = m->next) {
-		ipc_buf_printf(out,
-			       "{\"num\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"tags\":%u,"
-			       "\"selected\":%s,\"focused\":%lu,\"layout\":",
-			       m->num, m->mx, m->my, m->mw, m->mh, m->tagset[m->seltags],
-			       m == selmon ? "true" : "false",
-			       m->sel ? (unsigned long)m->sel->win : 0UL);
-		ipc_buf_str(out, m->ltsymbol);
-		ipc_buf_raw(out, m->next ? "}," : "}");
+		ipc_monobj(out, m);
+		if (m->next) ipc_buf_raw(out, ",");
 	}
 	ipc_buf_raw(out, "]}");
 }
@@ -317,6 +361,61 @@ static void ipc_cmd_list_places(IpcBuf *out)
 	ipc_buf_raw(out, "]}");
 }
 
+/* {"cmd":"setlayout","layout":N} (0-based index into list_monitors' layouts) */
+static void ipc_cmd_setlayout(const IpcMsg *msg, IpcBuf *out)
+{
+	Monitor *m;
+	double v;
+	unsigned int n = 0;
+	Arg a;
+
+	while (n < LENGTH(layouts) && layouts[n].symbol) n++;
+	if (!ipc_getnum(msg, "layout", &v) || v < 0 || v >= n) {
+		ipc_buf_error(out, "give \"layout\" (index into the layouts list)");
+		return;
+	}
+	if (!(m = ipc_monitor(msg, out))) return;
+	ipc_selectmon(m);
+	a.v = &layouts[(unsigned int)v];
+	setlayout(&a);
+	ipc_buf_raw(out, "{\"ok\":true,\"layout\":");
+	ipc_buf_str(out, selmon->ltsymbol);
+	ipc_buf_raw(out, "}");
+}
+
+/* {"cmd":"cyclelayout","step":1|-1} and {"cmd":"shiftview","step":1|-1} */
+static void ipc_cmd_step(const IpcMsg *msg, IpcBuf *out, void (*fn)(const Arg *))
+{
+	Monitor *m;
+	double v = 1;
+	Arg a;
+
+	ipc_getnum(msg, "step", &v);
+	if (!(m = ipc_monitor(msg, out))) return;
+	ipc_selectmon(m);
+	a.i = v < 0 ? -1 : 1;
+	fn(&a);
+	ipc_buf_printf(out, "{\"ok\":true,\"tags\":%u,\"layout\":", selmon->tagset[selmon->seltags]);
+	ipc_buf_str(out, selmon->ltsymbol);
+	ipc_buf_raw(out, "}");
+}
+
+static void ipc_cmd_togglebar(const IpcMsg *msg, IpcBuf *out)
+{
+	Monitor *m;
+
+	if (!(m = ipc_monitor(msg, out))) return;
+	ipc_selectmon(m);
+	togglebar(NULL);
+	ipc_buf_printf(out, "{\"ok\":true,\"showbar\":%s}", selmon->showbar ? "true" : "false");
+}
+
+static void ipc_cmd_layoutmenu(IpcBuf *out)
+{
+	layoutmenu(NULL);
+	ipc_ok(out);
+}
+
 static void ipc_handle(int conn, const IpcMsg *msg, IpcBuf *out)
 {
 	const char *cmd = ipc_getstr(msg, "cmd");
@@ -347,6 +446,16 @@ static void ipc_handle(int conn, const IpcMsg *msg, IpcBuf *out)
 		ipc_cmd_unplace(msg, out);
 	else if (!strcmp(cmd, "list_places"))
 		ipc_cmd_list_places(out);
+	else if (!strcmp(cmd, "setlayout"))
+		ipc_cmd_setlayout(msg, out);
+	else if (!strcmp(cmd, "cyclelayout"))
+		ipc_cmd_step(msg, out, cyclelayout);
+	else if (!strcmp(cmd, "shiftview"))
+		ipc_cmd_step(msg, out, shiftview);
+	else if (!strcmp(cmd, "togglebar"))
+		ipc_cmd_togglebar(msg, out);
+	else if (!strcmp(cmd, "layoutmenu"))
+		ipc_cmd_layoutmenu(out);
 	else if (!strcmp(cmd, "subscribe")) {
 		ipc_subscribe(conn);
 		ipc_ok(out);
@@ -426,6 +535,32 @@ static void ipc_ev_view(Monitor *m)
 	if (!ipc_has_subscribers()) return;
 	ipc_buf_printf(&b, "{\"event\":\"view\",\"monitor\":%d,\"tags\":%u}", m->num,
 		       m->tagset[m->seltags]);
+	ipc_broadcast(&b);
+	ipc_buf_free(&b);
+}
+
+/* "monitor" event: tags, occupied, urgent, layout, showbar or selection of
+ * monitor m changed. Called from drawbar, which runs after every such change;
+ * the cache keeps quiet repeats off the socket. */
+#define IPC_MONCACHE 16
+static void ipc_ev_monitor(Monitor *m)
+{
+	static char last[IPC_MONCACHE][160];
+	IpcBuf b = { 0 };
+	char key[160];
+	unsigned int occ, urg;
+
+	if (m->num < 0 || m->num >= IPC_MONCACHE) return;
+	ipc_montags(m, &occ, &urg);
+	snprintf(key, sizeof key, "%u %u %u %d %d %lu %s", m->tagset[m->seltags], occ, urg,
+		 m == selmon, m->showbar, m->sel ? (unsigned long)m->sel->win : 0UL,
+		 m->ltsymbol);
+	if (!strcmp(key, last[m->num])) return;
+	strcpy(last[m->num], key);
+	if (!ipc_has_subscribers()) return;
+	ipc_buf_raw(&b, "{\"event\":\"monitor\",\"monitor\":");
+	ipc_monobj(&b, m);
+	ipc_buf_raw(&b, "}");
 	ipc_broadcast(&b);
 	ipc_buf_free(&b);
 }

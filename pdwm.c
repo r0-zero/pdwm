@@ -310,6 +310,7 @@ static Client *wintosystrayicon(Window w);
 static Monitor *mons, *selmon;
 #include "vanitygaps.c" /* Needs selmon variable */
 #include "ipccmd.c" /* Needs mons and selmon */
+#include "dock.c" /* external bars, needs mons and netatom */
 
 static const Key defkeys[] = { STACKKEYS(Mod4Mask, focus) STACKKEYS(
 	Mod4Mask | ShiftMask, push) TAGKEYS(XK_1, 0) TAGKEYS(XK_2, 1) TAGKEYS(XK_3, 2)
@@ -349,9 +350,30 @@ static void (*handler[])(XEvent *) = { [ButtonPress] = buttonpress,
 				       [UnmapNotify] = unmapnotify };
 
 /* function implementations */
+/* 1 when pdwmbar is installed (an executable named pdwmbar is in $PATH) */
+static int haspdwmbar(void)
+{
+	char *path, *dir, *save = NULL, file[4096];
+	int found = 0;
+
+	if (!(path = getenv("PATH")) || !(path = strdup(path))) return 0;
+	for (dir = strtok_r(path, ":", &save); dir && !found;
+	     dir = strtok_r(NULL, ":", &save)) {
+		snprintf(file, sizeof file, "%s/pdwmbar", *dir ? dir : ".");
+		found = access(file, X_OK) == 0;
+	}
+	free(path);
+	return found;
+}
+
 void autostart(void)
 {
-	system("killall -q dwmblocks; dwmblocks &");
+	/* pdwmbar runs the status blocks itself; without it, dwmblocks feeds the
+	 * built-in bar */
+	if (haspdwmbar())
+		system("killall -q dwmblocks pdwmbar; pdwmbar >/dev/null 2>&1 &");
+	else
+		system("killall -q dwmblocks; dwmblocks &");
 	/* restore the login layout profile (pdwm-layout autostart <name>), but not
 	 * when pdwm only restarted itself: the windows are already in place */
 	if (!getenv("PDWM_RESTARTED"))
@@ -866,7 +888,12 @@ void configurenotify(XEvent *e)
 	Client *c;
 	XConfigureEvent *ev = &e->xconfigure;
 	int dirty;
+	Dock *d;
 
+	if ((d = wintodock(ev->window))) {
+		dock_configured(d, ev);
+		return;
+	}
 	/* TODO: updategeom handling sucks, needs to be simplified */
 	if (ev->window == root) {
 		dirty = (sw != ev->width || sh != ev->height);
@@ -1019,6 +1046,8 @@ void destroynotify(XEvent *e)
 
 	if ((c = wintoclient(ev->window)))
 		unmanage(c, 1);
+	else if (wintodock(ev->window))
+		dock_remove(ev->window);
 	else if ((c = wintosystrayicon(ev->window))) {
 		removesystrayicon(c);
 		updatesystray();
@@ -1068,7 +1097,17 @@ Monitor *dirtomon(int dir)
 
 void drawbar(Monitor *m)
 {
+	ipc_ev_monitor(m);
 	if (!m->barwin || !allbarwin[0] || !allbarwin[1]) return;
+	if (monhasdock(m)) {
+		/* the external bar draws everything: keep the built-in one hidden */
+		XMoveWindow(dpy, m->barwin, m->wx, -2 * (bh + sb_padding_y));
+		if (m == selmon) {
+			XMoveWindow(dpy, allbarwin[0], m->wx, -2 * (bh + sb_padding_y));
+			XMoveWindow(dpy, allbarwin[1], m->wx, -2 * (bh + sb_padding_y));
+		}
+		return;
+	}
 	int x, w, y = 0, tw = 0, twtmp = 0, stw = 0;
 	int boxs = drw->fonts->h / 9;
 	int boxw = drw->fonts->h / 6 + 2;
@@ -1714,6 +1753,10 @@ void maprequest(XEvent *e)
 
 	if (!XGetWindowAttributes(dpy, ev->window, &wa)) return;
 	if (wa.override_redirect) return;
+	if (isdockwin(ev->window)) {
+		dock_add(ev->window, &wa);
+		return;
+	}
 	if (!wintoclient(ev->window)) manage(ev->window, &wa);
 }
 
@@ -1943,6 +1986,15 @@ void propertynotify(XEvent *e)
 		updatesystray();
 	}
 
+	Dock *d;
+	if ((d = wintodock(ev->window))) {
+		if (ev->atom == dockatom[DockStrut] || ev->atom == dockatom[DockStrutPartial]) {
+			dock_readstrut(d);
+			dock_update();
+		}
+		return;
+	}
+
 	if ((ev->window == root) && (ev->atom == XA_WM_NAME)) {
 		updatestatus();
 	} else if (ev->state == PropertyDelete) {
@@ -2162,6 +2214,10 @@ void scan(void)
 			    wa.override_redirect ||
 			    XGetTransientForHint(dpy, wins[i], &d1))
 				continue;
+			if (isdockwin(wins[i])) {
+				if (wa.map_state == IsViewable) dock_add(wins[i], &wa);
+				continue;
+			}
 			if (wa.map_state == IsViewable ||
 			    getstate(wins[i]) == IconicState)
 				manage(wins[i], &wa);
@@ -2416,6 +2472,7 @@ void setup(void)
 	/* EWMH support per view */
 	XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32, PropModeReplace,
 			(unsigned char *)netatom, NetLast);
+	dock_setup();
 	XDeleteProperty(dpy, root, netatom[NetWMDesktop]);
 	XDeleteProperty(dpy, root, netatom[NetClientList]);
 	/* select events */
@@ -2724,6 +2781,8 @@ void unmapnotify(XEvent *e)
 			setclientstate(c, WithdrawnState);
 		else
 			unmanage(c, 0);
+	} else if (wintodock(ev->window) && !ev->send_event) {
+		dock_remove(ev->window);
 	} else if ((c = wintosystrayicon(ev->window))) {
 		/* KLUDGE! sometimes icons occasionally unmap their windows, but do
          * _not_ destroy them. We map those windows back */
@@ -2800,6 +2859,17 @@ void updatebars(void)
 
 void updatebarpos(Monitor *m)
 {
+	int ext;
+
+	/* an external bar (dock) took the place of the built-in one */
+	dock_showhide();
+	ext = monextbar(m);
+	if (ext > 0 || monhasdock(m)) {
+		m->wy = m->my + ext;
+		m->wh = m->mh - ext;
+		m->by = -bh;
+		return;
+	}
 	m->wy = m->my + sb_padding_y;
 	m->wh = m->mh;
 	if (m->showbar) {
@@ -3415,6 +3485,8 @@ int main(int argc, char *argv[])
 	if (pledge("stdio rpath proc exec", NULL) == -1) die("pledge");
 #endif /* __OpenBSD__ */
 	scan();
+	/* scripts and keys refresh blocks with pkill -RTMIN+N "${STATUSBAR:-dwmblocks}" */
+	if (haspdwmbar()) setenv("STATUSBAR", "pdwmbar", 1);
 	autostart();
 	run();
 	if (restart) {
