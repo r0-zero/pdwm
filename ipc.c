@@ -2,6 +2,7 @@
 #define _GNU_SOURCE /* accept4, struct ucred */
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -259,6 +260,12 @@ int ipc_parse(const char *line, IpcMsg *m, const char **err)
 			f->type = IpcNum;
 			f->num = strtod(p, &end);
 			if (end == p) return -1;
+			/* JSON has no inf or nan (strtod reads "-inf"), and no id or index here
+			 * needs more than 32 bits: a bigger number can't be cast to int safely */
+			if (!isfinite(f->num) || f->num > 4294967295.0 || f->num < -4294967295.0) {
+				*err = "number out of range";
+				return -1;
+			}
 			p = end;
 		} else if (*p == '[' || *p == '{') {
 			*err = "nested arrays and objects are not supported";
