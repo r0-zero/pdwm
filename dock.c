@@ -15,6 +15,9 @@
  *
  * togglebar still works: pdwm moves the docks of that monitor out of sight
  * and gives their space back to the windows.
+ *
+ * A dock may also take the system tray selection (pdwmbar does); pdwm lets
+ * the icons go and takes the selection back when the last dock is gone.
  */
 
 #define MAXDOCKS 16
@@ -207,6 +210,9 @@ static void dock_remove(Window w)
 	if (!(d = wintodock(w))) return;
 	*d = docks[--ndocks];
 	dock_update();
+	/* the last external bar is gone: the built-in bar's tray takes the
+	 * icons back */
+	if (!ndocks && !systray_owned) systray_acquire();
 }
 
 /* ConfigureNotify on a dock: remember where it wants to be */

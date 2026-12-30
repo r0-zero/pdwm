@@ -111,6 +111,7 @@ static struct Stray {
 	Client *icons;
 } Systray;
 static struct Stray *systray = &Systray;
+static int systray_owned; /* pdwm holds _NET_SYSTEM_TRAY_S0 */
 
 const Rule *rules;
 extern const Rule *get_rules();
@@ -256,6 +257,9 @@ void toggleview(const Arg *arg);
 static void unfocus(Client *c, int setfocus);
 static void unmanage(Client *c, int destroyed);
 static void unmapnotify(XEvent *e);
+static void reparentnotify(XEvent *e);
+static void selectionclear(XEvent *e);
+static void systray_acquire(void);
 static void updatebarpos(Monitor *m);
 static void updatebars(void);
 static void updatecurrentdesktop(Monitor *m);
@@ -346,7 +350,9 @@ static void (*handler[])(XEvent *) = { [ButtonPress] = buttonpress,
 				       [MapRequest] = maprequest,
 				       [MotionNotify] = motionnotify,
 				       [PropertyNotify] = propertynotify,
+				       [ReparentNotify] = reparentnotify,
 				       [ResizeRequest] = resizerequest,
+				       [SelectionClear] = selectionclear,
 				       [UnmapNotify] = unmapnotify };
 
 /* function implementations */
@@ -2844,16 +2850,48 @@ void updatebars(void)
 					CWEventMask | CWOverrideRedirect | CWBackPixel,
 					&wa);
 		XMapRaised(dpy, systray->win);
-		XSetSelectionOwner(dpy, netatom[NetSystemTray], systray->win,
-				   CurrentTime);
-		if (XGetSelectionOwner(dpy, netatom[NetSystemTray]) == systray->win) {
-			sendevent(root, xatom[Manager], StructureNotifyMask, CurrentTime,
-				  netatom[NetSystemTray], systray->win, 0, 0);
-			XSync(dpy, False);
-		}
+		systray_acquire();
 		XMapSubwindows(dpy, allbarwin[1]);
 		XMapWindow(dpy, systray->win);
 		XMapSubwindows(dpy, systray->win);
+	}
+}
+
+/* own the tray selection and tell the icons; also used to take the tray back
+ * from an external bar (pdwmbar) that went away */
+
+void systray_acquire(void)
+{
+	if (!showsystray || !systray->win) return;
+	XSetSelectionOwner(dpy, netatom[NetSystemTray], systray->win, CurrentTime);
+	systray_owned = XGetSelectionOwner(dpy, netatom[NetSystemTray]) == systray->win;
+	if (systray_owned) {
+		sendevent(root, xatom[Manager], StructureNotifyMask, CurrentTime,
+			  netatom[NetSystemTray], systray->win, 0, 0);
+		XSync(dpy, False);
+	}
+}
+
+/* another tray (pdwmbar) took the selection: its icons are its own now */
+void selectionclear(XEvent *e)
+{
+	XSelectionClearEvent *ev = &e->xselectionclear;
+
+	if (showsystray && ev->window == systray->win && ev->selection == netatom[NetSystemTray])
+		systray_owned = 0;
+}
+
+/* an icon moved to another tray: forget it */
+void reparentnotify(XEvent *e)
+{
+	XReparentEvent *ev = &e->xreparent;
+	Client *c;
+
+	if (!showsystray || ev->parent == systray->win) return;
+	if ((c = wintosystrayicon(ev->window))) {
+		removesystrayicon(c);
+		updatesystray();
+		drawbars();
 	}
 }
 

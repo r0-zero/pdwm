@@ -128,7 +128,9 @@ pdwm handles dock windows (`_NET_WM_WINDOW_TYPE_DOCK`): it does not tile them, k
 and reserves the top space their `_NET_WM_STRUT_PARTIAL` (or `_NET_WM_STRUT`) asks for on each
 monitor they cover. While a monitor has a dock, pdwm hides its built-in bar there. If the dock goes
 away (the bar crashed or was closed), the built-in bar comes back. `togglebar` moves the docks of
-that monitor out of sight and gives their space to the windows. Only top bars reserve space.
+that monitor out of sight and gives their space to the windows. Only top bars reserve space. A dock
+may also take the system tray (pdwmbar does): pdwm lets the tray icons go to it and takes them
+back when the last dock is gone.
 
 [pdwmbar](https://github.com/r0-zero/pdwmbar) is the GTK4 bar made for this. When `pdwmbar` is in
 `$PATH`, pdwm starts it instead of `dwmblocks` and sets `STATUSBAR=pdwmbar`, so scripts that run
