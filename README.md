@@ -150,6 +150,7 @@ pdwm-layout restore work       # -n shows what it would do, --no-start only move
 pdwm-layout list               # * marks the login profile
 pdwm-layout show work
 pdwm-layout delete work
+pdwm-layout rename work office  # keeps it the login profile if it was
 pdwm-layout autostart work     # pdwm restores "work" when it starts (off: none)
 ```
 

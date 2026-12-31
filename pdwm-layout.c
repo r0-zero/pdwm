@@ -10,6 +10,7 @@
  *   pdwm-layout list               profiles (* marks the login profile)
  *   pdwm-layout show <name>        print a profile
  *   pdwm-layout delete <name>      remove a profile
+ *   pdwm-layout rename <old> <new> give a profile another name
  *   pdwm-layout autostart [<name>|off]   show or set the login profile
  *   pdwm-layout login              restore the login profile (pdwm runs this
  *                                  once when it starts; does nothing when unset)
@@ -109,6 +110,7 @@ static void usage(void)
 	fputs("usage: pdwm-layout save <name>\n"
 	      "       pdwm-layout restore [-n|--dry-run] [--no-start] <name>\n"
 	      "       pdwm-layout list | show <name> | delete <name>\n"
+	      "       pdwm-layout rename <old> <new>\n"
 	      "       pdwm-layout autostart [<name>|off]\n"
 	      "       pdwm-layout login\n",
 	      stderr);
@@ -1097,6 +1099,30 @@ static int cmd_delete(const char *name)
 	return 0;
 }
 
+static int cmd_rename(const char *from, const char *to)
+{
+	char src[PATH_MAX], dst[PATH_MAX], cur[NAMEMAX + 2];
+
+	profilepath(from, src, sizeof src);
+	profilepath(to, dst, sizeof dst);
+	if (access(src, F_OK) < 0) die("no profile \"%s\"", from);
+	if (!strcmp(from, to)) return 0;
+	/* link fails when the new name is taken: an existing profile is never
+	 * overwritten */
+	if (link(src, dst) < 0) {
+		if (errno == EEXIST) die("a profile \"%s\" exists already", to);
+		die("cannot rename to \"%s\"", to);
+	}
+	if (unlink(src) < 0) {
+		unlink(dst);
+		die("cannot rename \"%s\"", from);
+	}
+	read_autostart(cur, sizeof cur);
+	if (!strcmp(cur, from)) cmd_autostart(to);
+	printf("renamed %s to %s\n", from, to);
+	return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	int i, dry = 0, nostart = 0;
@@ -1121,6 +1147,7 @@ int main(int argc, char *argv[])
 	if (argc == 2 && !strcmp(argv[1], "list")) return cmd_list();
 	if (argc == 3 && !strcmp(argv[1], "show")) return cmd_show(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "delete")) return cmd_delete(argv[2]);
+	if (argc == 4 && !strcmp(argv[1], "rename")) return cmd_rename(argv[2], argv[3]);
 	if ((argc == 2 || argc == 3) && !strcmp(argv[1], "autostart"))
 		return cmd_autostart(argc == 3 ? argv[2] : NULL);
 	if (argc == 2 && !strcmp(argv[1], "login")) return cmd_login();
