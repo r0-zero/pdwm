@@ -156,7 +156,9 @@ A profile is plain text that you can edit. Tags are numbers from 1 (`tags = 2,3`
 `title =` (a substring of the title the window has when it opens) tells two windows of one class
 apart. The command comes from the window's process when you
 save; a program with several windows (a browser) is started once and opens the rest itself. A window
-whose process is unknown gets an empty command and is only moved when it is open.
+whose process is unknown gets an empty command and is only moved when it is open. A program that
+a terminal swallowed (you started it from the terminal) is saved with its own command, not the
+terminal's.
 
 ```ini
 [view]

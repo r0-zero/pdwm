@@ -41,6 +41,13 @@
 #include "ipc.h"
 #include "place.h"
 
+/* A terminal that swallowed a program shows the program's window, but its
+ * Client keeps the terminal's pid; report the program that owns the window. */
+static pid_t ipc_pid(const Client *c)
+{
+	return c->swallowing ? c->swallowing->pid : c->pid;
+}
+
 static void ipc_client(IpcBuf *b, Client *c)
 {
 	XClassHint ch = { NULL, NULL };
@@ -60,7 +67,7 @@ static void ipc_client(IpcBuf *b, Client *c)
 		       c == selmon->sel ? "true" : "false", ISVISIBLE(c) ? "true" : "false",
 		       HIDDEN(c) ? "true" : "false", c->isfullscreen ? "true" : "false",
 		       c->issticky ? "true" : "false", c->isurgent ? "true" : "false",
-		       (int)c->pid);
+		       (int)ipc_pid(c));
 	if (ch.res_class) XFree(ch.res_class);
 	if (ch.res_name) XFree(ch.res_name);
 }
