@@ -57,6 +57,8 @@
 #define CMDMAX 4096
 #define NAMEMAX 64
 #define PLACE_TIMEOUT 60
+#define START_WAIT 20.0  /* seconds for a started program's first window */
+#define START_SETTLE 2.0 /* seconds without a new window before the rest start */
 
 typedef struct {
 	char class[STRMAX], instance[STRMAX], title[STRMAX];
@@ -448,12 +450,29 @@ static void shellquote(const char *arg, char *dst, size_t n)
 	dst[len] = '\0';
 }
 
+/* Chromium and Electron programs (Claude Desktop) rewrite their process title:
+ * /proc/<pid>/cmdline then holds the whole command line as one string with
+ * spaces, padded with empty strings. Quoted as one word that is no program,
+ * so split it on spaces when the string is not a file but its first word is. */
+static int joinedtitle(const char *arg)
+{
+	char first[PATH_MAX];
+	size_t len;
+
+	if (!strchr(arg, ' ') || access(arg, F_OK) == 0) return 0;
+	len = strcspn(arg, " ");
+	if (len == 0 || len >= sizeof first) return 0;
+	memcpy(first, arg, len);
+	first[len] = '\0';
+	return strchr(first, '/') ? access(first, X_OK) == 0 : 0;
+}
+
 /* /proc/<pid>/cmdline as a shell command; "" when unknown */
 static void pidcommand(int pid, char *dst, size_t n)
 {
-	char path[64], raw[CMDMAX];
+	char path[64], raw[CMDMAX], *arg;
 	ssize_t r;
-	size_t i;
+	size_t i, end;
 	int fd;
 
 	dst[0] = '\0';
@@ -464,7 +483,17 @@ static void pidcommand(int pid, char *dst, size_t n)
 	close(fd);
 	if (r <= 0 || r == (ssize_t)sizeof raw - 1) return; /* empty or too long */
 	raw[r] = '\0';
-	for (i = 0; i < (size_t)r; i += strlen(raw + i) + 1) {
+	for (end = (size_t)r; end > 0 && raw[end - 1] == '\0'; end--) /* title padding */
+		;
+	if (end == 0) return;
+	if (!memchr(raw, '\0', end) && joinedtitle(raw)) {
+		for (arg = strtok(raw, " "); arg; arg = strtok(NULL, " ")) {
+			if (dst[0]) snprintf(dst + strlen(dst), n - strlen(dst), " ");
+			shellquote(arg, dst, n);
+		}
+		return;
+	}
+	for (i = 0; i < end; i += strlen(raw + i) + 1) {
 		if (dst[0]) snprintf(dst + strlen(dst), n - strlen(dst), " ");
 		shellquote(raw + i, dst, n);
 	}
@@ -643,11 +672,9 @@ static int cmd_save(const char *name)
 		w->tags = open[i].tags;
 		w->monitor = open[i].monitor;
 		w->floating = open[i].floating;
-		/* one program with several windows (a browser) is started once:
-		 * it opens its other windows itself */
-		for (j = 0; j < i; j++)
-			if (open[j].pid && open[j].pid == open[i].pid) break;
-		if (j == i) pidcommand(open[i].pid, w->command, sizeof w->command);
+		/* every window gets its program's command: restore starts the
+		 * program once and again only for windows it did not open itself */
+		snprintf(w->command, CMDMAX, "%s", open[i].command);
 	}
 	snprintf(dir, sizeof dir, "%s", path);
 	*strrchr(dir, '/') = '\0';
@@ -687,6 +714,60 @@ static int monitor_exists(const View *mons, int nmons, int m)
 	return 0;
 }
 
+static double now_seconds(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static void sleep_ms(long ms)
+{
+	struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+
+	nanosleep(&ts, NULL);
+}
+
+typedef struct {
+	unsigned int id[MAXWIN];
+	int n;
+} PlaceIds;
+
+static void add_place(const IpcMsg *m, void *arg)
+{
+	PlaceIds *l = arg;
+	double v;
+
+	if (l->n < MAXWIN && ipc_getnum(m, "id", &v)) l->id[l->n++] = (unsigned int)v;
+}
+
+/* placements pdwm still holds: a window has not taken them yet */
+static void waiting_places(PlaceIds *l)
+{
+	const char *line;
+
+	l->n = 0;
+	simple("list_places", &line);
+	each_object(line, "places", add_place, l);
+}
+
+static int is_waiting(const PlaceIds *l, unsigned int id)
+{
+	for (int i = 0; i < l->n; i++)
+		if (l->id[i] == id) return 1;
+	return 0;
+}
+
+static void spawn_command(IpcBuf *b, const char *command, int *failed)
+{
+	ipc_buf_clear(b);
+	ipc_buf_raw(b, "{\"cmd\":\"spawn\",\"command\":");
+	ipc_buf_str(b, command);
+	ipc_buf_raw(b, "}");
+	if (check(request(b), "spawn")) (*failed)++;
+}
+
 static int cmd_restore(const char *name, int dry, int nostart, int wait_seconds)
 {
 	static Open open[MAXWIN];
@@ -696,10 +777,23 @@ static int cmd_restore(const char *name, int dry, int nostart, int wait_seconds)
 	IpcBuf b = { 0 };
 	int i, j, n, nmons, ntags, monitor, moved = 0, started = 0, missing = 0, failed = 0;
 	unsigned int tagmask;
-	int start[MAXWIN], idx[MAXWIN];
+	int start[MAXWIN], idx[MAXWIN], lead[MAXWIN];
+	unsigned int placeid[MAXWIN];
+	const char *line;
 
 	profilepath(name, path, sizeof path);
 	if (read_profile(path, &p) < 0) return 1;
+	/* older profiles saved only the first window of a program with a
+	 * command: the others take it from a window of the same class */
+	for (i = 0; i < p.nwin; i++) {
+		if (*p.win[i].command) continue;
+		for (j = 0; j < p.nwin; j++)
+			if (*p.win[j].command && !strcmp(p.win[j].class, p.win[i].class) &&
+			    !strcmp(p.win[j].instance, p.win[i].instance)) {
+				memcpy(p.win[i].command, p.win[j].command, CMDMAX);
+				break;
+			}
+	}
 	connect_pdwm(wait_seconds);
 	n = read_open(open, mons, &nmons, &ntags);
 	tagmask = ntags >= 32 ? ~0u : (1u << ntags) - 1;
@@ -769,23 +863,96 @@ static int cmd_restore(const char *name, int dry, int nostart, int wait_seconds)
 		if (monitor >= 0) ipc_buf_printf(&b, ",\"monitor\":%d", monitor);
 		if (w->floating >= 0) ipc_buf_raw(&b, w->floating ? ",\"floating\":true" : ",\"floating\":false");
 		ipc_buf_printf(&b, ",\"timeout\":%d}", PLACE_TIMEOUT);
-		if (check(request(&b), "place")) {
+		line = request(&b);
+		if (check(line, "place")) {
 			start[i] = 0;
 			failed++;
+		} else {
+			placeid[i] = (unsigned int)topnum(line, "id", 0);
 		}
+	}
+	/* Windows with the same command share one start: the program runs once,
+	 * and once its windows have come up (a browser may bring back several
+	 * itself) it is started again for each window still missing. */
+	for (i = 0; i < p.nwin; i++) {
+		lead[i] = -1;
+		if (!start[i]) continue;
+		for (j = 0; j < i; j++)
+			if (start[j] && lead[j] == j && !strcmp(p.win[j].command, p.win[i].command)) break;
+		lead[i] = j < i ? j : i;
 	}
 	for (i = 0; i < p.nwin; i++) {
 		Win *w = &p.win[i];
 		if (!start[i]) continue;
 		tagstr(w->tags, tags, sizeof tags);
+		if (lead[i] != i) {
+			printf("start %s on tag %s unless %s opens it itself\n", label(w), tags,
+			       label(&p.win[lead[i]]));
+			continue;
+		}
 		printf("start %s on tag %s: %s\n", label(w), tags, w->command);
 		started++;
-		if (dry) continue;
-		ipc_buf_clear(&b);
-		ipc_buf_raw(&b, "{\"cmd\":\"spawn\",\"command\":");
-		ipc_buf_str(&b, w->command);
-		ipc_buf_raw(&b, "}");
-		if (check(request(&b), "spawn")) failed++;
+		if (!dry) spawn_command(&b, w->command, &failed);
+	}
+	if (!dry) {
+		int more = 0, opened[MAXWIN], left[MAXWIN];
+		double t0 = now_seconds(), changed[MAXWIN];
+		PlaceIds pl;
+
+		for (i = 0; i < p.nwin; i++) {
+			opened[i] = 0;
+			left[i] = 0;
+			changed[i] = t0;
+			if (start[i] && lead[i] != i) more = 1;
+		}
+		for (i = 0; i < p.nwin; i++) /* windows of each lead still missing */
+			if (start[i] && lead[i] != i) left[lead[i]]++;
+		while (more) {
+			double t;
+			sleep_ms(200);
+			waiting_places(&pl);
+			t = now_seconds();
+			more = 0;
+			for (i = 0; i < p.nwin; i++) {
+				int k, waiting = 0;
+				if (!start[i] || lead[i] != i || !left[i]) continue;
+				if (!opened[i] && !is_waiting(&pl, placeid[i])) {
+					opened[i] = 1;
+					changed[i] = t;
+				}
+				for (k = 0; k < p.nwin; k++)
+					if (start[k] && lead[k] == i && k != i && is_waiting(&pl, placeid[k]))
+						waiting++;
+				if (waiting != left[i]) {
+					left[i] = waiting;
+					changed[i] = t;
+				}
+				if (!left[i]) continue;
+				if (!opened[i]) {
+					if (t - t0 < START_WAIT) {
+						more = 1;
+						continue;
+					}
+					printf("%s opened no window, its other windows are not started\n",
+					       label(&p.win[i]));
+					failed++;
+					left[i] = 0;
+					continue;
+				}
+				if (t - changed[i] < START_SETTLE) {
+					more = 1;
+					continue;
+				}
+				for (k = 0; k < p.nwin; k++) {
+					if (!start[k] || lead[k] != i || k == i || !is_waiting(&pl, placeid[k]))
+						continue;
+					spawn_command(&b, p.win[k].command, &failed);
+					started++;
+					sleep_ms(300);
+				}
+				left[i] = 0;
+			}
+		}
 	}
 
 	/* what each monitor shows */

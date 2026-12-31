@@ -2,7 +2,7 @@
  *
  * A stand-in for pdwm's IPC socket, for tests/test_layout.sh. It serves
  * list_monitors and list_clients from a file (line 1 and line 2: whole
- * response objects), answers every other request with ok, and appends each
+ * response objects; line 3, when there, answers list_places), answers every other request with ok, and appends each
  * request to a log as "cmd key=value ...". A "place" whose class is "fail"
  * gets an error, like a full placement table would.
  *
@@ -17,7 +17,7 @@
 
 #include "../ipc.h"
 
-static char monitors[IPC_OUTMAX], clients[IPC_OUTMAX];
+static char monitors[IPC_OUTMAX], clients[IPC_OUTMAX], places[IPC_OUTMAX];
 static FILE *logf;
 static volatile sig_atomic_t running = 1;
 static unsigned int nextid = 1;
@@ -61,6 +61,10 @@ static void handle(int conn, const IpcMsg *m, IpcBuf *out)
 		ipc_buf_raw(out, clients);
 		return;
 	}
+	if (!strcmp(cmd, "list_places")) {
+		ipc_buf_raw(out, *places ? places : "{\"ok\":true,\"places\":[]}");
+		return;
+	}
 	logmsg(m);
 	if (!strcmp(cmd, "place")) {
 		class = ipc_getstr(m, "class");
@@ -90,6 +94,7 @@ int main(int argc, char *argv[])
 	if (!(f = fopen(argv[2], "r"))) return 1;
 	readline(f, monitors, sizeof monitors);
 	readline(f, clients, sizeof clients);
+	readline(f, places, sizeof places);
 	fclose(f);
 	if (!(logf = fopen(argv[3], "a"))) return 1;
 	sigaction(SIGTERM, &sa, NULL);
