@@ -31,6 +31,11 @@
  *   {"cmd":"togglebar"}             optional "monitor":M
  *   {"cmd":"layoutmenu"}
  *
+ * The focused window (or "window":N, focused first; it must be visible):
+ *   {"cmd":"togglefloating"}  {"cmd":"togglefullscreen"}  {"cmd":"zoom"}
+ *   {"cmd":"focusstack","step":1}   or -1; optional "monitor":M
+ * They answer with the window and its state: "window", "floating", "fullscreen".
+ *
  * Events sent to subscribers: focus, manage, unmanage, title, view, monitor.
  * "monitor" carries the same object as list_monitors' entries whenever the
  * selected tags, occupied or urgent tags, layout, showbar, focused window or
@@ -411,6 +416,50 @@ static void ipc_cmd_step(const IpcMsg *msg, IpcBuf *out, void (*fn)(const Arg *)
 	ipc_buf_raw(out, "}");
 }
 
+static void ipc_winstate(IpcBuf *out, Client *c)
+{
+	if (!c) {
+		ipc_buf_raw(out, "{\"ok\":true,\"window\":null}");
+		return;
+	}
+	ipc_buf_printf(out, "{\"ok\":true,\"window\":%lu,\"floating\":%s,\"fullscreen\":%s}",
+		       (unsigned long)c->win, c->isfloating ? "true" : "false",
+		       c->isfullscreen ? "true" : "false");
+}
+
+/* togglefloating, togglefullscreen, zoom: on the focused window or "window" */
+static void ipc_cmd_window(const IpcMsg *msg, IpcBuf *out, void (*fn)(const Arg *))
+{
+	Client *c;
+	Arg a = { 0 };
+
+	if (!(c = ipc_target(msg, out))) return;
+	if (c != selmon->sel) {
+		if (!ISVISIBLE(c) || HIDDEN(c)) {
+			ipc_buf_error(out, "window is not visible");
+			return;
+		}
+		ipc_selectmon(c->mon);
+		focus(c);
+	}
+	fn(&a);
+	ipc_winstate(out, c);
+}
+
+static void ipc_cmd_focusstack(const IpcMsg *msg, IpcBuf *out)
+{
+	Monitor *m;
+	double v = 1;
+	Arg a;
+
+	ipc_getnum(msg, "step", &v);
+	if (!(m = ipc_monitor(msg, out))) return;
+	ipc_selectmon(m);
+	a.i = v < 0 ? -1 : 1;
+	focusstack(&a);
+	ipc_winstate(out, selmon->sel);
+}
+
 static void ipc_cmd_togglebar(const IpcMsg *msg, IpcBuf *out)
 {
 	Monitor *m;
@@ -467,6 +516,14 @@ static void ipc_handle(int conn, const IpcMsg *msg, IpcBuf *out)
 		ipc_cmd_togglebar(msg, out);
 	else if (!strcmp(cmd, "layoutmenu"))
 		ipc_cmd_layoutmenu(out);
+	else if (!strcmp(cmd, "togglefloating"))
+		ipc_cmd_window(msg, out, togglefloating);
+	else if (!strcmp(cmd, "togglefullscreen"))
+		ipc_cmd_window(msg, out, togglefullscr);
+	else if (!strcmp(cmd, "zoom"))
+		ipc_cmd_window(msg, out, zoom);
+	else if (!strcmp(cmd, "focusstack"))
+		ipc_cmd_focusstack(msg, out);
 	else if (!strcmp(cmd, "subscribe")) {
 		ipc_subscribe(conn);
 		ipc_ok(out);
