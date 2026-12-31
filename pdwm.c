@@ -236,6 +236,8 @@ void setmfact(const Arg *arg);
 static void setup(void);
 static void seturgent(Client *c, int urg);
 static void showhide(Client *c);
+static Client *focustarget(void);
+static void refocus(Monitor *m);
 static void showwin(Client *c);
 static void sigchld(int unused);
 #ifndef __OpenBSD__
@@ -1317,18 +1319,25 @@ void expose(XEvent *e)
 	}
 }
 
+/* The client that focus(NULL) gives the focus to on the selected monitor */
+Client *focustarget(void)
+{
+	Client *c;
+
+	for (c = selmon->stack;
+	     c && (!ISVISIBLE(c) || (c->issticky && !selmon->sel->issticky));
+	     c = c->snext)
+		;
+	/* No windows found; check for available stickies */
+	if (!c)
+		for (c = selmon->stack; c && !ISVISIBLE(c); c = c->snext)
+			;
+	return c;
+}
+
 void focus(Client *c)
 {
-	if (!c || !ISVISIBLE(c)) {
-		for (c = selmon->stack;
-		     c && (!ISVISIBLE(c) || (c->issticky && !selmon->sel->issticky));
-		     c = c->snext)
-			;
-		/* No windows found; check for available stickies */
-		if (!c)
-			for (c = selmon->stack; c && !ISVISIBLE(c); c = c->snext)
-				;
-	}
+	if (!c || !ISVISIBLE(c)) c = focustarget();
 	if (selmon->sel && selmon->sel != c) unfocus(selmon->sel, 0);
 	if (c) {
 		if (c->mon != selmon) {
@@ -2536,6 +2545,23 @@ void showhide(Client *c)
 	}
 }
 
+/* focus(NULL) and arrange(m) after the selected tags, or the tags of the
+ * focused client, changed. focus() makes round trips to the X server, which
+ * flush its requests, so calling it first lets the windows that are going
+ * away be drawn unfocused while they are still on screen. Show and hide the
+ * windows first instead, and give the window that will get the focus its
+ * focused border before it appears. */
+void refocus(Monitor *m)
+{
+	Client *c = focustarget();
+
+	if (c && c != selmon->sel)
+		XSetWindowBorder(dpy, c->win, scheme[SchemeSel][ColBorder].pixel);
+	showhide(m->stack);
+	focus(NULL);
+	arrange(m);
+}
+
 void showwin(Client *c)
 {
 	if (!c || !HIDDEN(c)) return;
@@ -2602,8 +2628,7 @@ void tag(const Arg *arg)
 		c = selmon->sel;
 		selmon->sel->tags = arg->ui & TAGMASK;
 		setclienttagprop(c);
-		focus(NULL);
-		arrange(selmon);
+		refocus(selmon);
 	}
 }
 
@@ -2681,8 +2706,7 @@ void toggletag(const Arg *arg)
 	if (newtags) {
 		selmon->sel->tags = newtags;
 		setclienttagprop(selmon->sel);
-		focus(NULL);
-		arrange(selmon);
+		refocus(selmon);
 	}
 }
 
@@ -2719,8 +2743,7 @@ void toggleview(const Arg *arg)
 		if (selmon->showbar != selmon->pertag->showbars[selmon->pertag->curtag])
 			togglebar(NULL);
 
-		focus(NULL);
-		arrange(selmon);
+		refocus(selmon);
 		ipc_ev_view(selmon);
 	}
 }
@@ -3177,8 +3200,7 @@ void view(const Arg *arg)
 	if (selmon->showbar != selmon->pertag->showbars[selmon->pertag->curtag])
 		togglebar(NULL);
 
-	focus(NULL);
-	arrange(selmon);
+	refocus(selmon);
 	ipc_ev_view(selmon);
 }
 
@@ -3509,8 +3531,7 @@ void swaptags(const Arg *arg)
 
 	selmon->tagset[selmon->seltags] = newtag;
 
-	focus(NULL);
-	arrange(selmon);
+	refocus(selmon);
 }
 
 int main(int argc, char *argv[])
