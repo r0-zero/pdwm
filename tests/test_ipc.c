@@ -56,6 +56,13 @@ static void test_parse(void)
 	double n;
 
 	CHECK(ipc_parse("{}", &m, &err) == 0 && m.n == 0);
+	/* inf, nan and numbers past 32 bits never reach an integer cast */
+	CHECK(ipc_parse("{\"monitor\":-inf}", &m, &err) == -1);
+	CHECK(ipc_parse("{\"monitor\":-nan}", &m, &err) == -1);
+	CHECK(ipc_parse("{\"window\":1e999}", &m, &err) == -1);
+	CHECK(ipc_parse("{\"window\":4294967296}", &m, &err) == -1);
+	CHECK(ipc_parse("{\"window\":4294967295}", &m, &err) == 0);
+	CHECK(ipc_parse("{\"timeout\":-1.5}", &m, &err) == 0);
 	CHECK(ipc_parse(" { \"cmd\" : \"view\", \"tag\": 3 , \"x\":true,\"y\":null} ", &m,
 			&err) == 0);
 	CHECK(m.n == 4);

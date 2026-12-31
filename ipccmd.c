@@ -114,6 +114,10 @@ static Monitor *ipc_monitor(const IpcMsg *m, IpcBuf *out)
 	double v;
 
 	if (!ipc_getnum(m, "monitor", &v)) return selmon;
+	if (v < 0 || v > 255) {
+		ipc_buf_error(out, "no monitor with that number");
+		return NULL;
+	}
 	for (mon = mons; mon; mon = mon->next)
 		if (mon->num == (int)v) return mon;
 	ipc_buf_error(out, "no monitor with that number");
