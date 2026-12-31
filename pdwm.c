@@ -157,6 +157,8 @@ static Clr **scheme;
 static Display *dpy;
 static Drw *drw;
 static Window root, wmcheckwin;
+/* Takes the input focus when the selected monitor shows no client, see focusanchor() */
+static Window focusanchorwin;
 
 static xcb_connection_t *xcon;
 
@@ -237,6 +239,7 @@ static void setup(void);
 static void seturgent(Client *c, int urg);
 static void showhide(Client *c);
 static Client *focustarget(void);
+static void focusanchor(void);
 static void refocus(Monitor *m);
 static void showwin(Client *c);
 static void sigchld(int unused);
@@ -760,6 +763,8 @@ void cleanup(void)
 	for (i = 0; i < CurLast; i++) drw_cur_free(drw, cursor[i]);
 	for (i = 0; i < LENGTH(colors); i++) free(scheme[i]);
 	XDestroyWindow(dpy, wmcheckwin);
+	if (focusanchorwin) XDestroyWindow(dpy, focusanchorwin);
+	focusanchorwin = None;
 	drw_free(drw);
 	XSync(dpy, False);
 	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
@@ -1350,12 +1355,34 @@ void focus(Client *c)
 		XSetWindowBorder(dpy, c->win, scheme[SchemeSel][ColBorder].pixel);
 		setfocus(c);
 	} else {
-		XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
-		XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
+		focusanchor();
 	}
 	selmon->sel = c;
 	drawbars();
 	ipc_ev_focus(c);
+}
+
+/*
+ * Give the input focus to a monitor that shows no client.
+ *
+ * Focusing the root window here would tell other programs nothing about
+ * which monitor is selected: XGetInputFocus() returns the root, and
+ * programs that follow the keyboard focus (dunst follow=keyboard, rofi
+ * -m -1) fall back to the pointer, which focusmon() leaves on the old
+ * monitor. Typed keys would also go to the window under the pointer.
+ * So the focus goes to a 1x1 InputOnly window kept on the selected
+ * monitor's top-left pixel, below every other window.
+ */
+void focusanchor(void)
+{
+	if (focusanchorwin) {
+		XMoveWindow(dpy, focusanchorwin, selmon->mx, selmon->my);
+		XLowerWindow(dpy, focusanchorwin);
+		XSetInputFocus(dpy, focusanchorwin, RevertToPointerRoot, CurrentTime);
+	} else {
+		XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
+	}
+	XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
 }
 
 /* there are some broken focus acquiring clients needing extra handling */
@@ -2494,6 +2521,19 @@ void setup(void)
 			PropModeReplace, (unsigned char *)"pdwm", 3);
 	XChangeProperty(dpy, root, netatom[NetWMCheck], XA_WINDOW, 32, PropModeReplace,
 			(unsigned char *)&wmcheckwin, 1);
+	/* focus holder for monitors without a client, see focusanchor() */
+	{
+		XSetWindowAttributes fwa = { .override_redirect = True };
+		XClassHint fch = { "pdwm-focus", "pdwm-focus" };
+
+		focusanchorwin = XCreateWindow(dpy, root, selmon->mx, selmon->my, 1, 1, 0,
+					       0, InputOnly, CopyFromParent,
+					       CWOverrideRedirect, &fwa);
+		XSetClassHint(dpy, focusanchorwin, &fch);
+		XStoreName(dpy, focusanchorwin, "pdwm-focus");
+		XMapWindow(dpy, focusanchorwin);
+		XLowerWindow(dpy, focusanchorwin);
+	}
 	/* EWMH support per view */
 	XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32, PropModeReplace,
 			(unsigned char *)netatom, NetLast);
