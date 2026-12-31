@@ -28,11 +28,13 @@ INCS = -I${X11INC} -I${FREETYPEINC}
 LIBS = -L${X11LIB} -lX11 ${XINERAMALIBS} ${FREETYPELIBS} ${IMLIB2} -lX11-xcb -lxcb -lxcb-res -lXrender -L. -ldwm-conf
 
 # flags
-CPPFLAGS = -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_POSIX_C_SOURCE=200809L -DVERSION=\"${VERSION}\" ${XINERAMAFLAGS}
-#CFLAGS   = -g -std=c99 -pedantic -Wall -O0 ${INCS} ${CPPFLAGS}
-CFLAGS   = -std=gnu99 -pedantic -Wall -Wno-deprecated-declarations -Os ${INCS} ${CPPFLAGS}
-LDFLAGS  = ${LIBS}
-LDFLAGS_BLOCKS = -L${X11LIB} -lX11 -lconfig
+# pdwm's own flags stay apart from CFLAGS/CPPFLAGS/LDFLAGS, so the ones makepkg (or
+# "make CFLAGS=...") passes are used as well: _FORTIFY_SOURCE, -z relro/now, sanitizers
+PDWM_CPPFLAGS = -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_POSIX_C_SOURCE=200809L -DVERSION=\"${VERSION}\" ${XINERAMAFLAGS}
+PDWM_CFLAGS = -std=gnu99 -pedantic -Wall -Wno-deprecated-declarations ${INCS} ${PDWM_CPPFLAGS}
+CFLAGS ?= -Os
+LDFLAGS ?=
+LIBS_BLOCKS = -L${X11LIB} -lX11 -lconfig
 
 # Solaris
 #CFLAGS = -fast ${INCS} -DVERSION=\"${VERSION}\"
