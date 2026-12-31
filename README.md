@@ -112,6 +112,10 @@ request is one JSON object per line; each answer is one line, `{"ok":true,...}` 
 | `{"cmd":"cyclelayout","step":1}` | next (or `-1` previous) layout |
 | `{"cmd":"shiftview","step":1}` | view the next (or `-1` previous) tag that has windows |
 | `{"cmd":"togglebar"}` | shows or hides the bar (an external bar too) |
+| `{"cmd":"togglefloating"}` | floats or tiles the focused window (or `"window":N`, focused first) |
+| `{"cmd":"togglefullscreen"}` | fullscreen on or off for the focused window (or `"window":N`) |
+| `{"cmd":"zoom"}` | swaps the focused window with the master (or `"window":N`) |
+| `{"cmd":"focusstack","step":1}` | focuses the next (or `-1` previous) window in the stack |
 | `{"cmd":"layoutmenu"}` | opens the layout menu |
 | `{"cmd":"subscribe"}` | keeps the connection open and sends `focus`, `manage`, `unmanage`, `title`, `view` and `monitor` events. `monitor` carries a `list_monitors` entry whenever tags, occupied/urgent tags, layout, showbar, focused window or the selected monitor change |
 
