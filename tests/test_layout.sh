@@ -199,6 +199,15 @@ check "list marks it" sh -c '"$0" list | grep -q "^\* work"' "$LAYOUT"
 serve "$MONS" '{"ok":true,"clients":[]}'
 check "login restores" "$LAYOUT" login > /dev/null
 check "login started firefox" has "$T/log" "spawn command=sleep 1000"
+check "rename the login profile" "$LAYOUT" rename work office > /dev/null
+check "renamed file" test -f "$T/config/phyos/pdwm/layouts/office.layout"
+check "old name gone" test ! -e "$P"
+check "login profile follows the rename" test "$("$LAYOUT" autostart)" = office
+check "rename onto an existing profile refused" sh -c '! "$0" rename office terms 2>/dev/null' "$LAYOUT"
+check "refused rename keeps both" test -f "$T/config/phyos/pdwm/layouts/terms.layout"
+check "rename of a missing profile refused" sh -c '! "$0" rename ghost x 2>/dev/null' "$LAYOUT"
+check "rename to a bad name refused" sh -c '! "$0" rename office ../x 2>/dev/null' "$LAYOUT"
+check "rename back" "$LAYOUT" rename office work > /dev/null
 check "autostart off" "$LAYOUT" autostart off > /dev/null
 kill "$FAKEPID"; wait "$FAKEPID" 2>/dev/null; FAKEPID=
 check "login with nothing set needs no pdwm" "$LAYOUT" login
