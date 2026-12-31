@@ -12,6 +12,7 @@ PIDS=
 cleanup() {
 	[ -n "$FAKEPID" ] && kill "$FAKEPID" 2>/dev/null
 	for p in $PIDS; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
+	pkill -x -f 'sleep 1003' 2>/dev/null
 	[ -n "$KEEP" ] && echo "$T" || rm -rf "$T"
 }
 trap cleanup EXIT INT TERM
@@ -27,10 +28,10 @@ check() { # description, command...
 has() { grep -qF -- "$2" "$1"; }
 hasnot() { ! grep -qF -- "$2" "$1"; }
 
-# serve: line 1 list_monitors, line 2 list_clients
+# serve: line 1 list_monitors, line 2 list_clients, line 3 (optional) list_places
 serve() {
 	[ -n "$FAKEPID" ] && kill "$FAKEPID" 2>/dev/null && wait "$FAKEPID" 2>/dev/null
-	printf '%s\n%s\n' "$1" "$2" > "$T/resp"
+	printf '%s\n%s\n%s\n' "$1" "$2" "$3" > "$T/resp"
 	: > "$T/log"
 	"$FAKE" "$PDWM_SOCKET" "$T/resp" "$T/log" &
 	FAKEPID=$!
@@ -60,7 +61,7 @@ check "save mentions the scratchpad" has "$T/out" "1 scratchpad"
 check "profile exists" test -f "$P"
 check "firefox command" has "$P" "command = sleep 1000"
 check "quoted command" has "$P" "command = sh -c 'sleep 1001; true'"
-check "second firefox window is not started twice" test "$(grep -c 'command = sleep 1000' "$P")" = 1
+check "both firefox windows keep the command" test "$(grep -c 'command = sleep 1000' "$P")" = 2
 check "scratchpad not saved" hasnot "$P" "sleep 1002"
 check "tags as numbers" has "$P" "tags = 4"
 check "monitor saved" has "$P" "monitor = 1"
@@ -68,6 +69,18 @@ check "floating saved" has "$P" "floating = true"
 check "view saved" has "$P" "tags = 5"
 check "no titles saved" hasnot "$P" "title ="
 check "no tmp file left" test ! -e "$P.tmp"
+
+# ---- a program that rewrote its title (Chromium, Electron) ----
+# its cmdline is one string with spaces: saved as separate words
+CAT=$(command -v cat)
+sleep 1003 2>/dev/null | bash -c "exec -a '$CAT -u' cat" >/dev/null 2>&1 & D=$!
+PIDS="$PIDS $D"
+sleep 0.2
+serve "$MONS" "{\"ok\":true,\"clients\":[$(client 105 Chromium chromium 'x' 1 0 false $D)]}"
+check "save joined title" "$LAYOUT" save joined > "$T/out"
+J="$T/config/phyos/pdwm/layouts/joined.layout"
+check "joined title split into words" has "$J" "command = $CAT -u"
+check "joined title not quoted as one word" hasnot "$J" "'$CAT -u'"
 
 # ---- list / show / names ----
 check "list" sh -c '"$0" list | grep -q "  work"' "$LAYOUT"
@@ -85,15 +98,25 @@ check "dry run plans a start" has "$T/out" "start firefox on tag 2: sleep 1000"
 check "dry run sends nothing" test ! -s "$T/log"
 check "restore" "$LAYOUT" restore work > "$T/out"
 check "pid-less window is skipped" has "$T/out" "skip Zathura: not open and no command"
-check "summary" has "$T/out" "work: 0 moved, 2 started, 2 not open"
+check "dry run: second firefox window waits for the first" has "$T/out" "start firefox on tag 4 unless firefox opens it itself"
+check "summary" has "$T/out" "work: 0 moved, 2 started, 1 not open"
 grep -v '^ping' "$T/log" > "$T/seq"
 check "order: places, spawns, views" sh -c '
-	[ "$(cut -d" " -f1 "$0" | tr "\n" " ")" = "place place spawn spawn view " ]' "$T/seq"
+	[ "$(cut -d" " -f1 "$0" | tr "\n" " ")" = "place place place spawn spawn view " ]' "$T/seq"
+check "firefox opened its second window itself: started once" test "$(grep -c 'spawn command=sleep 1000' "$T/log")" = 1
+
 check "firefox place" has "$T/log" "place tags=2 class=firefox instance=Navigator monitor=0 floating=false timeout=60"
 check "st place floating" has "$T/log" "class=St instance=st-256color monitor=0 floating=true"
 check "spawn command" has "$T/log" "spawn command=sh -c 'sleep 1001; true'"
 check "view monitor 1 back to tag 5" has "$T/log" "view tags=16 monitor=1"
 check "monitor 0 already shows tag 1" hasnot "$T/log" "view tags=1 monitor=0"
+
+# ---- the program did not open its second window itself: started again ----
+# placement ids from the fake: firefox 1, second firefox 2, St 3; 2 still waits
+serve "$MONS" '{"ok":true,"clients":[]}' '{"ok":true,"places":[{"id":2,"class":"firefox"}]}'
+check "restore again" "$LAYOUT" restore work > "$T/out"
+check "second firefox window started again" test "$(grep -c 'spawn command=sleep 1000' "$T/log")" = 2
+check "summary counts it" has "$T/out" "work: 0 moved, 3 started, 1 not open"
 
 # ---- restore with windows open: move them, start only what is missing ----
 CL="{\"ok\":true,\"clients\":[$(client 200 St st-256color 'x' 64 0 false $B),$(client 201 firefox Navigator 'f' 2 0 false $A)]}"
@@ -101,8 +124,8 @@ serve "$MONS" "$CL"
 check "restore moves" "$LAYOUT" restore work > "$T/out"
 check "St moved to tag 1" has "$T/log" "movetag window=200 tags=1 monitor=0"
 check "firefox already right, not moved" hasnot "$T/log" "window=201"
-check "second firefox window started from nothing" hasnot "$T/log" "spawn"
-check "summary moved" has "$T/out" "1 moved, 0 started, 2 not open"
+check "missing second firefox window started" has "$T/log" "spawn command=sleep 1000"
+check "summary moved" has "$T/out" "1 moved, 1 started, 1 not open"
 
 # ---- two terminals: matched by command, not by order ----
 mkdir -p "$T/config/phyos/pdwm/layouts"
