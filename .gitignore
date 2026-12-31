@@ -12,6 +12,7 @@ pdwmc/*.so
 **/compile_commands.json
 .cache/**
 pdwm-msg
+tests/test_libpath
 tests/test_ipc
 pdwm-layout
 tests/test_place

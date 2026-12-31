@@ -52,6 +52,7 @@
 #include "drw.h"
 #include "pdwmc/dwm.h"
 #include "util.h"
+#include "libpath.h"
 
 /* macros */
 #define BUTTONMASK (ButtonPressMask | ButtonReleaseMask)
@@ -3505,6 +3506,12 @@ void swaptags(const Arg *arg)
 
 int main(int argc, char *argv[])
 {
+	/* the user's libdwm-conf.so is on the library path for pdwm only, see libpath.h */
+	if (libpath_prepare()) {
+		execv("/proc/self/exe", argv);
+		execvp(argv[0], argv);
+		libpath_restore(); /* could not re-execute: run with the system library */
+	}
 	if (argc == 2 && !strcmp("-v", argv[1]))
 		die("pdwm-" VERSION);
 	else if (argc != 1)
