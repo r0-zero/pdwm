@@ -86,6 +86,18 @@ test-blocks: dwmblocks.c dwmblocks.h tests/test_dwmblocks.sh
 		-o tests/dwmblocks-san dwmblocks.c ${LIBS_BLOCKS}
 	ASAN_OPTIONS=detect_leaks=0 sh tests/test_dwmblocks.sh ./tests/dwmblocks-san
 
+# the window manager itself, on its own Xvfb with two monitors
+test: test-wm
+clean: clean-wm
+.PHONY: test-wm clean-wm
+
+clean-wm:
+	rm -f tests/xwin
+
+test-wm: pdwm pdwm-msg tests/xwin.c tests/test_wm.sh
+	${CC} -std=gnu99 -pedantic -Wall -g -o tests/xwin tests/xwin.c -lX11
+	sh tests/test_wm.sh ./pdwm ./pdwm-msg ./tests/xwin
+
 dwm-conf: ${OBJ_PDWM}
 	${CC} ${CPPFLAGS} ${CFLAGS} -fPIC -c pdwmc/$@.c
 	${CC} ${CFLAGS} -shared $@.o -o libdwm-conf.so ${LDFLAGS}

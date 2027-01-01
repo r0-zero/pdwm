@@ -137,9 +137,9 @@ extern const char **get_fonts();
 
 /* variables */
 static const char broken[] = "broken";
-static char *sb_arr[10]; /* Array that holds name of pngs */
 static int sb_tw;
 static char stext[256];
+static char *sb_arr[sizeof stext / 2 + 1]; /* parts of stext between '|', NULL at the end */
 static char rawstext[256];
 static int dwmblockssig;
 pid_t dwmblockspid = 0;
@@ -446,7 +446,7 @@ void applyrules(Client *c)
 
 	{
 		int format;
-		unsigned long *data, n, extra;
+		unsigned long *data = NULL, n = 0, extra;
 		Monitor *m;
 		Atom atom;
 
@@ -464,7 +464,7 @@ void applyrules(Client *c)
 				}
 			}
 		}
-		if (n > 0) XFree(data);
+		if (data) XFree(data);
 	}
 	if (placed) {
 		c->tags = pl.tags & TAGMASK;
@@ -577,9 +577,17 @@ void swallow(Client *p, Client *c)
 	c->mon = p->mon;
 
 	Window w = p->win;
+	unsigned int ptags = p->tags;
 	p->win = c->win;
 	c->win = w;
+	/* applyrules may pick another monitor, but p stays in the lists of this one */
 	applyrules(p);
+	if (p->mon != c->mon) {
+		p->mon = c->mon;
+		p->tags = ptags;
+	}
+	setclienttagprop(p);
+	freeicon(c);
 	updateicon(p);
 	updatetitle(p);
 	XMoveResizeWindow(dpy, p->win, p->x, p->y, p->w, p->h);
@@ -786,6 +794,7 @@ void cleanupmon(Monitor *mon)
 
 	XUnmapWindow(dpy, mon->barwin);
 	XDestroyWindow(dpy, mon->barwin);
+	free(mon->pertag);
 	free(mon);
 }
 
@@ -1173,6 +1182,7 @@ void drawbar(Monitor *m)
 				drw_pic(drw, m->ww - twtmp, (bh - sb_icon_wh) / 2,
 					sb_icon_wh, sb_icon_wh, None, idx);
 				twtmp -= sb_icon_wh + sb_icon_margin_x;
+				if (!sb_arr[i]) break;
 				drw_text(drw, m->ww - twtmp, y, TEXTW_SB(sb_arr[i]), bh,
 					 0, sb_arr[i], 0);
 				twtmp -= TEXTW_SB(sb_arr[i]);
@@ -1866,7 +1876,6 @@ void movemouse(const Arg *arg)
 		case ConfigureRequest:
 		case Expose:
 		case MapRequest:
-			if ((ev.xmotion.time - lasttime) <= (1000 / 280)) continue;
 			handler[ev.type](&ev);
 			break;
 		case MotionNotify:
@@ -1929,6 +1938,7 @@ void pushstack(const Arg *arg)
 		for (p = NULL, c = selmon->clients; c; p = c, c = c->next)
 			if (!(i -= (ISVISIBLE(c) && c != sel))) break;
 		c = c ? c : p;
+		if (c == sel) return; /* already last */
 		detach(sel);
 		sel->next = c->next;
 		c->next = sel;
@@ -2069,8 +2079,11 @@ void propertynotify(XEvent *e)
 			drawbars();
 			break;
 		}
-		if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
+		if (ev->atom == netatom[NetWMIcon]) {
 			updateicon(c);
+			if (c == c->mon->sel) drawbar(c->mon);
+		}
+		if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
 			updatetitle(c);
 			if (c == c->mon->sel) drawbar(c->mon);
 			ipc_ev_client("title", c);
@@ -2410,6 +2423,7 @@ int stackpos(const Arg *arg)
 			;
 		for (n = i; c; n += ISVISIBLE(c) ? 1 : 0, c = c->next)
 			;
+		if (!n) return -1;
 		return MOD(i + GETINC(arg->i), n);
 	} else if (arg->i < 0) {
 		for (i = 0, c = selmon->clients; c;
@@ -2607,17 +2621,21 @@ void showwin(Client *c)
 	if (!c || !HIDDEN(c)) return;
 	XMapWindow(dpy, c->win);
 	setclientstate(c, NormalState);
-	XChangeProperty(dpy, c->win, netatom[NetWMName],
-			XInternAtom(dpy, "UTF8_STRING", False), 8, PropModeReplace,
-			(unsigned char *)(c->name + 8), strlen(c->name + 8));
+	if (!strncmp(c->name, "[HIDDEN]", 8)) /* the program may have set a new title since */
+		XChangeProperty(dpy, c->win, netatom[NetWMName],
+				XInternAtom(dpy, "UTF8_STRING", False), 8, PropModeReplace,
+				(unsigned char *)(c->name + 8), strlen(c->name + 8));
 	arrange(c->mon);
 }
 
 void sigchld(int unused)
 {
+	int saved = errno; /* Xlib reads errno after a failed read: a changed one ends pdwm */
+
 	if (signal(SIGCHLD, sigchld) == SIG_ERR) die("can't install SIGCHLD handler:");
 	while (0 < waitpid(-1, NULL, WNOHANG))
 		;
+	errno = saved;
 }
 
 void sighup(int unused)
@@ -2755,7 +2773,8 @@ void toggleview(const Arg *arg)
 	unsigned int newtagset = selmon->tagset[selmon->seltags] ^ (arg->ui & TAGMASK);
 	int i;
 
-	if (newtagset) {
+	/* pertag has no entry for a scratchpad tag: keep a normal one selected */
+	if (newtagset & ~SPTAGMASK) {
 		selmon->tagset[selmon->seltags] = newtagset;
 
 		if (newtagset == ~0) {
@@ -2815,7 +2834,7 @@ void unmanage(Client *c, int destroyed)
 	ipc_ev_unmanage(c);
 	if (c->swallowing) {
 		unswallow(c);
-		freeicon(c);
+		updateicon(c);
 		return;
 	}
 
@@ -2823,7 +2842,7 @@ void unmanage(Client *c, int destroyed)
 	if (s) {
 		free(s->swallowing);
 		s->swallowing = NULL;
-		arrange(m);
+		arrange(s->mon);
 		focus(NULL);
 		return;
 	}
@@ -2841,6 +2860,7 @@ void unmanage(Client *c, int destroyed)
 		XSetErrorHandler(xerror);
 		XUngrabServer(dpy);
 	}
+	freeicon(c);
 	free(c);
 
 	if (!s) {
@@ -3208,18 +3228,21 @@ void updatewmhints(Client *c)
 void view(const Arg *arg)
 {
 	int i;
-	unsigned int tmptag;
+	unsigned int tmptag, ui = arg->ui;
 
-	if ((arg->ui & TAGMASK) == selmon->tagset[selmon->seltags]) return;
+	/* pertag has no entry for a scratchpad tag: show it over the normal tags */
+	if (ui & TAGMASK && !(ui & TAGMASK & ~SPTAGMASK))
+		ui |= selmon->tagset[selmon->seltags];
+	if ((ui & TAGMASK) == selmon->tagset[selmon->seltags]) return;
 	selmon->seltags ^= 1; /* toggle sel tagset */
-	if (arg->ui & TAGMASK) {
-		selmon->tagset[selmon->seltags] = arg->ui & TAGMASK;
+	if (ui & TAGMASK) {
+		selmon->tagset[selmon->seltags] = ui & TAGMASK;
 		selmon->pertag->prevtag = selmon->pertag->curtag;
 
-		if (arg->ui == ~0)
+		if (ui == ~0)
 			selmon->pertag->curtag = 0;
 		else {
-			for (i = 0; !(arg->ui & 1 << i); i++)
+			for (i = 0; !(ui & 1 << i); i++)
 				;
 			selmon->pertag->curtag = i + 1;
 		}
@@ -3343,7 +3366,7 @@ void shiftview(const Arg *arg)
 	unsigned visible = 0;
 	int i = arg->i;
 	int count = 0;
-	int nextseltags, curseltags = selmon->tagset[selmon->seltags];
+	int nextseltags, curseltags = selmon->tagset[selmon->seltags] & ~SPTAGMASK;
 
 	do {
 		if (i > 0) // left circular shift
@@ -3353,6 +3376,7 @@ void shiftview(const Arg *arg)
 		else // right circular shift
 			nextseltags =
 				curseltags >> (-i) | (curseltags << (LENGTH(tags) + i));
+		nextseltags &= TAGMASK & ~SPTAGMASK;
 
 		// Check if tag is visible
 		for (c = selmon->clients; c && !visible; c = c->next)
@@ -3376,7 +3400,7 @@ void shifttag(const Arg *arg)
 	unsigned visible = 0;
 	int i = arg->i;
 	int count = 0;
-	int nextseltags, curseltags = selmon->tagset[selmon->seltags];
+	int nextseltags, curseltags = selmon->tagset[selmon->seltags] & ~SPTAGMASK;
 
 	do {
 		if (i > 0) // left circular shift
@@ -3386,6 +3410,7 @@ void shifttag(const Arg *arg)
 		else // right circular shift
 			nextseltags =
 				curseltags >> (-i) | (curseltags << (LENGTH(tags) + i));
+		nextseltags &= TAGMASK & ~SPTAGMASK;
 
 		// Check if tag is visible
 		for (c = selmon->clients; c && !visible; c = c->next)
